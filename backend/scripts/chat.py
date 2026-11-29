@@ -16,6 +16,7 @@ from app.agent.loop import SYSTEM_PROMPT, run_agent
 from app.agent.tools import ToolContext
 from app.config import get_settings
 from app.database import SessionLocal
+from app.logging_config import setup_logging
 from app.models import User
 from app.repositories.order_repository import OrderRepository
 from app.services.order_service import OrderService
@@ -36,6 +37,7 @@ def main() -> None:
     args = parser.parse_args()
 
     settings = get_settings()
+    setup_logging(settings.log_level)
     client = make_client()
 
     with SessionLocal() as db:
@@ -71,7 +73,6 @@ def main() -> None:
             answer = run_agent(client, settings.groq_model, ctx, messages)
             print(f"agent> {answer}")
             print(f" [{len(messages)} messages in history]")
-            # TODO 5: print how big the history is, e.g. f"  [{len(messages)} messages in history]"
 
 
 if __name__ == "__main__":

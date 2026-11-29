@@ -7,6 +7,7 @@ with the viewer taken from the server-side session (ToolContext), never from the
 import inspect
 import json
 import logging
+import time
 from typing import Any
 
 from groq import Groq
@@ -65,11 +66,24 @@ def run_agent(
     max_iterations: int = MAX_ITERATIONS,
 ) -> str:
     """Run the loop until the model answers without tool calls. Appends to `messages`."""
+    total_tokens = 0
     for iteration in range(1, max_iterations + 1):
+        started = time.perf_counter()
         response = client.chat.completions.create(
             model=model, messages=messages, tools=TOOL_SCHEMAS, tool_choice="auto", temperature=0.2
         )
+        llm_ms = (time.perf_counter() - started) * 1000
+        usage = response.usage
+        tokens = usage.total_tokens if usage else 0
+        total_tokens += tokens
         message = response.choices[0].message
+        logger.info(
+            "agent llm iteration=%s duration_ms=%.0f tokens=%s tool_call=%s",
+            iteration,
+            llm_ms,
+            tokens,
+            len(message.tool_calls or []),
+        )
 
         # (1) Keep the model's turn in the history, tool calls included.
         assistant: ChatCompletionAssistantMessageParam = {
@@ -89,12 +103,19 @@ def run_agent(
 
         # (2) No tool calls: the model has written its answer.
         if not message.tool_calls:
+            logger.info("agent done iterations=%s total_tokens=%s", iteration, total_tokens)
             return message.content or ""
 
         # (3) Run every requested tool and send each result back with the matching id.
         for call in message.tool_calls:
-            logger.info("iteration=%s tool=%s", iteration, call.function.name)
+            started = time.perf_counter()
             result = run_tool(ctx, call.function.name, call.function.arguments)
+            logger.info(
+                "agent tool name=%s duration_ms=%.0f ok=%s",
+                call.function.name,
+                (time.perf_counter() - started) * 1000,
+                "error" not in result,
+            )
             messages.append(
                 {
                     "role": "tool",
@@ -104,5 +125,7 @@ def run_agent(
             )
 
     # (4) Safety net: never loop forever.
-    logger.warning("Agent gave up after %s iterations", max_iterations)
+    logger.warning(
+        "Agent gave up after %s iterations total_tokens=%s", max_iterations, total_tokens
+    )
     return GIVE_UP_REPLY

@@ -39,7 +39,10 @@ class FakeLLM:
         # deepcopy: run_agent keeps appending to the same list, we want a snapshot
         self.requests.append(copy.deepcopy(kwargs["messages"]))
         message = self.replies.pop(0)
-        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=message)],
+            usage=SimpleNamespace(total_tokens=10),
+        )
 
 
 # --- helpers --------------------------------------------------------------------
@@ -141,3 +144,17 @@ def test_other_customer_gets_not_found_from_the_tool(db, other_customer):
     run_agent(llm, "fake-model", make_ctx(db, other_customer), messages)
 
     assert json.loads(messages[3]["content"]) == NOT_FOUND
+
+
+def test_logs_steps_without_arguments(db, owner, caplog):
+    caplog.set_level("INFO")
+    llm = FakeLLM(
+        tools(call("get_order", {"order_id": "FI-10234"})),
+        text("Delivered."),
+    )
+
+    run_agent(llm, "fake-model", make_ctx(db, owner), start("Where is FI-10234?"))
+
+    assert "agent tool name=get_order" in caplog.text
+    assert "agent done iterations=2 total_tokens=20" in caplog.text
+    assert "FI-10234" not in caplog.text  # no tool arguments in the logs
