@@ -17,7 +17,7 @@ class Settings(BaseSettings):
 
     # LLM (Groq -- https://console.groq.com for keys + the current model catalog)
     groq_api_key: SecretStr = SecretStr("")
-    groq_model: str = "llama-3.3-70b-versatile"
+    groq_model: str = "openai/gpt-oss-20b"
 
     # Business rules
     return_window_days: int = 14

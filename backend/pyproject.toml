@@ -5,6 +5,7 @@ requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.0",
     "fastapi>=0.115",
+    "groq>=0.37.1",
     "langchain-core>=0.3",
     "langchain-groq>=0.2",
     "langgraph>=0.2.60",
