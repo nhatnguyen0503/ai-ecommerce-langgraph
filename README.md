@@ -352,6 +352,19 @@ cd backend && uv run ruff check . && uv run ruff format --check . && uv run mypy
 # frontend
 cd frontend && npm run lint && npm run typecheck && npm run test:run && npm run build
 ```
+### 5. Hand-written agent (no framework)
+
+A minimal tool-calling agent lives in `backend/app/agent/` (tools, loop, error handling).
+See [docs/agent-from-scratch.md](docs/agent-from-scratch.md) for how it works and how it
+maps to LangGraph. Chat with it as a seeded customer (needs `GROQ_API_KEY` and the database):
+
+```bash
+cd backend
+uv run python -m scripts.chat                          # as aino@example.fi
+uv run python -m scripts.chat --email liisa@example.fi
+```
+
+Commands inside the chat: `/history`, `/reset`, `/quit`.
 
 ## Notes / what's mocked vs. real
 

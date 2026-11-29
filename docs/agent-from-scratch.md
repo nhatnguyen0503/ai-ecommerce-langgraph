@@ -16,7 +16,7 @@ agent framework does under the hood.
   and crashes inside a tool all become `{"error": ...}`, so the model can correct itself.
 - **Multi-turn chat** (`scripts/chat.py`): the conversation is kept between questions, so
   the customer can say "Can I return it?" after asking about an order.
-- **Tests**: 20+ tests, including the whole loop with a scripted fake LLM (no network,
+- **Tests**: 29 tests, including the whole loop with a scripted fake LLM (no network,
   no tokens, runs in CI).
 
 ## How it maps to LangGraph
