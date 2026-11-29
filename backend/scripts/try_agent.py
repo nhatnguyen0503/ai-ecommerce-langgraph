@@ -1,6 +1,6 @@
 """Scratch: ask the agent one question as a seeded customer. Run from backend/:
 
-    uv run python -m scripts.try_agent "Where is my order FI-10234?"
+uv run python -m scripts.try_agent "Where is my order FI-10234?"
 """
 
 import sys
