@@ -100,7 +100,7 @@ def test_model_fixes_a_wrong_argument_name(db, owner):
 
     assert answer == "It was delivered."
     first_tool_result = json.loads(llm.requests[1][-1]["content"])
-    assert "Wrong arguments" in first_tool_result["error"]  # the model was told what was wrong
+    assert "Invalid arguments" in first_tool_result["error"]  # the model was told what was wrong
 
 
 def test_gives_up_after_max_iterations(db, owner):

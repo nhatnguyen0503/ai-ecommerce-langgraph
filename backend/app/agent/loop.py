@@ -4,7 +4,6 @@ The LLM only decides WHICH tool to call and writes the reply. The tools run in o
 with the viewer taken from the server-side session (ToolContext), never from the LLM.
 """
 
-import inspect
 import json
 import logging
 import time
@@ -12,6 +11,7 @@ from typing import Any
 
 from groq import Groq
 from groq.types.chat import ChatCompletionAssistantMessageParam, ChatCompletionMessageParam
+from pydantic import ValidationError
 
 from app.agent.tools import TOOL_SCHEMAS, TOOLS, ToolContext
 
@@ -32,27 +32,24 @@ SYSTEM_PROMPT = (
 def run_tool(ctx: ToolContext, name: str, arguments_json: str) -> dict[str, Any]:
     """Run one tool requested by the LLM. Never raises: every problem becomes {"error": ...}."""
     # 1. Only tools from the allowlist.
-    func = TOOLS.get(name)
-    if func is None:
+    tool = TOOLS.get(name)
+    if tool is None:
         return {"error": f"Unknown tool: {name[:50]}. Available tools: {sorted(TOOLS)}"}
 
-    # 2. Argument must be a JSON object. Some models send "" for "no argument".
+    # 2. Parse and validate the arguments against the tool's Pydantic model.
+    #    Covers broken JSON, wrong or missing fields, extra fields and wrong types.
     try:
-        args = json.loads(arguments_json or "{}")
-    except json.JSONDecodeError:
-        return {"error": "Tool arguments are not valid JSON."}
-    if not isinstance(args, dict):
-        return {"error": "Tool arguments must be a JSON object."}
+        args = tool.args_model.model_validate_json(arguments_json or "{}")
+    except ValidationError as exc:
+        problems = "; ".join(
+            f"{'.'.join(str(p) for p in err['loc']) or 'arguments'}: {err['msg']}"
+            for err in exc.errors()
+        )
+        return {"error": f"Invalid arguments for {name}: {problems}"}
 
-    # 3. Names must match the function signature (no missing or extra argument).
+    # 3. Run it. A bug inside the tool must not crash the conversation.
     try:
-        inspect.signature(func).bind(ctx, **args)
-    except TypeError:
-        return {"error": f"Wrong arguments for {name}. Check the tool schema."}
-
-    # 4. Run it. A bug or bad value inside the tool must not crash the conversation
-    try:
-        return func(ctx, **args)
+        return tool.func(ctx, args)
     except Exception:
         logger.exception("Tool %s failed", name)
         return {"error": "The tool failed. Please try again later."}
