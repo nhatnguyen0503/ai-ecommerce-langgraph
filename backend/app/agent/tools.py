@@ -11,7 +11,12 @@ from groq.types.chat import ChatCompletionToolParam
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.models import User
-from app.services.order_service import OrderNotFoundError, OrderService
+from app.services.order_service import (
+    Address,
+    AddressChangeNotAllowedError,
+    OrderNotFoundError,
+    OrderService,
+)
 
 NOT_FOUND = {"error": "Order not found."}
 
@@ -26,6 +31,25 @@ class OrderIdArgs(ToolArgs):
     order_id: str = Field(
         pattern=r"^[A-Za-z0-9-]{1,32}$",
         description="Order id such as FI-10234.",
+    )
+
+
+class AddressArgs(OrderIdArgs):
+    street: str = Field(
+        min_length=3,
+        max_length=100,
+        pattern=r"^[\w .,'/-]+$",
+        description="Street and house number, for example Hämeentie 10 B 12.",
+    )
+    postal_code: str = Field(
+        pattern=r"^\d{5}$",
+        description="Finnish postal code, 5 digits, for example 00530.",
+    )
+    city: str = Field(
+        min_length=2,
+        max_length=50,
+        pattern=r"^[\w .'-]+$",
+        description="City, for example Helsinki.",
     )
 
 
@@ -100,6 +124,29 @@ def check_stock(ctx: ToolContext, args: StockArgs) -> ToolResult:
         return {"product": name, "in_stock": qty > 0, "quantity": qty}
 
 
+def change_delivery_address(ctx: ToolContext, args: AddressArgs) -> ToolResult:
+    """Change where an order will be delivered. Business rules live in OrderService."""
+    new = Address(street=args.street, postal_code=args.postal_code, city=args.city)
+    try:
+        changed = ctx.service.change_shipping_address(args.order_id, ctx.viewer, new)
+    except OrderNotFoundError:
+        return NOT_FOUND
+    except AddressChangeNotAllowedError as exc:
+        return {
+            "error": (
+                "The delivery address can no longer be changed: the parcel is already at "
+                "the Posti pickup point or delivered."
+            ),
+            "status": exc.status,
+        }
+        ...
+    return {
+        "order_id": args.order_id.upper(),
+        "changed": changed,
+        "new_address": f"{new.street}, {new.postal_code} {new.city}",
+    }
+
+
 @dataclass(frozen=True)
 class Tool:
     name: str
@@ -146,6 +193,16 @@ TOOL_LIST = [
         ),
         args_model=StockArgs,
         func=check_stock,
+    ),
+    Tool(
+        name="change_delivery_address",
+        description=(
+            "Change the delivery address of one of the customer's orders. Only possible before "
+            "the parcel reaches the Posti pickup point. Call it only when the customer has given "
+            "the full new address (street, postal code and city)."
+        ),
+        args_model=AddressArgs,
+        func=change_delivery_address,
     ),
 ]
 TOOLS: dict[str, Tool] = {tool.name: tool for tool in TOOL_LIST}

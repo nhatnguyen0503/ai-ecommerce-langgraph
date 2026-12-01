@@ -3,7 +3,7 @@ from collections.abc import Sequence
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Order
+from app.models import Order, OrderEvent
 
 
 class OrderRepository:
@@ -19,3 +19,9 @@ class OrderRepository:
         """List all orders"""
         stmt = select(Order)
         return self.session.execute(stmt).scalars().all()
+
+    def add_event(self, event: OrderEvent) -> None:
+        self.session.add(event)
+
+    def commit(self) -> None:
+        self.session.commit()

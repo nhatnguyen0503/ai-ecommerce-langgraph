@@ -73,3 +73,28 @@ def test_tool_crash_is_logged_but_not_leaked(db, owner, caplog, monkeypatch):
     assert result == {"error": "The tool failed. Please try again later."}
     assert "database is down" not in result["error"]  # internal detail not sent to the LLM
     assert "Tool get_order failed" in caplog.text  # but it is in our logs
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"postal_code": "0053"},  # only 4 digits
+        {"postal_code": "00530x"},  # has letters
+        {"city": "H"},  # 1 character, too short
+        {"street": "Main <script>"},  # has special characters
+    ],
+)
+def test_invalid_addresses_are_rejected(db, owner, bad):
+    # 1. Start from a CORRECT address
+    args = {
+        "order_id": "FI-10234",
+        "street": "Hämeentie 10",
+        "postal_code": "00530",
+        "city": "Helsinki",
+    }
+    # 2. Break ONE field (from the list above)
+    args.update(bad)
+    # 3. Send it like the LLM would: as a JSON string, through run_tool
+    result = run_tool(make_ctx(db, owner), "change_delivery_address", json.dumps(args))
+    # 4. It must be rejected by Pydantic, before the tool even runs
+    assert result["error"].startswith("Invalid arguments for change_delivery_address")
