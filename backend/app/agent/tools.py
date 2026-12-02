@@ -139,7 +139,6 @@ def change_delivery_address(ctx: ToolContext, args: AddressArgs) -> ToolResult:
             ),
             "status": exc.status,
         }
-        ...
     return {
         "order_id": args.order_id.upper(),
         "changed": changed,
@@ -153,6 +152,9 @@ class Tool:
     description: str
     args_model: type[ToolArgs]
     func: Callable[[ToolContext, Any], ToolResult]
+    # Write tools: a function that describes the change for the customer to confirm.
+    # None means a read-only tool that runs without asking.
+    confirm_text: Callable[[Any], str] | None = None
 
     def schema(self) -> ChatCompletionToolParam:
         return {
@@ -203,6 +205,10 @@ TOOL_LIST = [
         ),
         args_model=AddressArgs,
         func=change_delivery_address,
+        confirm_text=lambda a: (
+            f"Change the delivery address of order {a.order_id.upper()} to "
+            f"{a.street}, {a.postal_code} {a.city}."
+        ),
     ),
 ]
 TOOLS: dict[str, Tool] = {tool.name: tool for tool in TOOL_LIST}

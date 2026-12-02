@@ -12,7 +12,7 @@ from groq.types.chat import ChatCompletionMessageParam
 from sqlalchemy import select
 
 from app.agent.llm import make_client
-from app.agent.loop import SYSTEM_PROMPT, run_agent
+from app.agent.loop import SYSTEM_PROMPT, PendingAction, resume_agent, run_agent
 from app.agent.tools import ToolContext
 from app.config import get_settings
 from app.database import SessionLocal
@@ -70,8 +70,12 @@ def main() -> None:
                 continue
 
             messages.append({"role": "user", "content": text})
-            answer = run_agent(client, settings.groq_model, ctx, messages)
-            print(f"agent> {answer}")
+            reply = run_agent(client, settings.groq_model, ctx, messages)
+            while isinstance(reply, PendingAction):
+                print(f"agent wants to: {reply.summary}")
+                approved = input("Confirm? (y/n) ").strip().lower() in {"y", "yes"}
+                reply = resume_agent(client, settings.groq_model, ctx, messages, reply, approved)
+            print(f"agent> {reply}")
             print(f" [{len(messages)} messages in history]")
 
 
