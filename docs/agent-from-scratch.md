@@ -52,3 +52,18 @@ agent framework does under the hood.
 - One customer question can mean several LLM calls (ask for a tool, then read the result).
   This is why agents are slower and more expensive than a single chatbot reply.
 - A scripted fake LLM makes agent tests fast, free and deterministic.
+
+## Production-style tools (item 15)
+
+- **One source of truth for arguments**: each tool has a Pydantic model (`OrderIdArgs`,
+  `StockArgs`, `AddressArgs`). The same model validates the LLM's arguments and generates the
+  JSON schema the LLM sees, so rules like "postal code is 5 digits" are written once.
+- **A write tool**: `change_delivery_address` changes where an order is delivered. The rule
+  (only before the parcel reaches the Posti pickup point) lives in `OrderService`, not in the
+  tool or the prompt. The new address and an `order_events` audit row are saved in one
+  transaction, and repeating the same change does nothing (idempotent).
+- **Human confirmation**: when the model calls a write tool, the loop pauses and returns a
+  `PendingAction`. Our code shows a summary built from the validated arguments and asks the
+  customer yes/no; `resume_agent` then runs the tool (or reports that the customer declined)
+  and continues. This is the hand-written version of LangGraph's `interrupt()` and
+  `Command(resume=...)`.
