@@ -366,6 +366,11 @@ uv run python -m scripts.chat --email liisa@example.fi
 
 Commands inside the chat: `/history`, `/reset`, `/quit`.
 
+The agent can also change the delivery address of an order that has not reached the Posti
+pickup point yet (try `FI-10239` as Aino; `FI-10240` is already at the pickup point). Before
+any change, the chat asks you to confirm with `y`/`n`; every change is recorded in the
+`order_events` table.
+
 ## Notes / what's mocked vs. real
 
 - **Orders**: seeded into the database by `seed.py`. In production this would be a

@@ -37,3 +37,14 @@ def test_seed_users_is_idempotent(empty_db):
 @pytest.mark.parametrize("password, env", [("", "dev"), ("demo-pass", "prod")])
 def test_seed_users_skipped_without_password_or_in_prod(empty_db, password, env):
     assert seed_users(empty_db, password, env) == 0
+
+
+def test_seed_adds_missing_orders_to_an_existing_database(empty_db):
+    seed(empty_db)
+    empty_db.delete(empty_db.get(Order, "FI-10239"))
+    empty_db.commit()
+
+    seed(empty_db)
+
+    assert empty_db.get(Order, "FI-10239") is not None
+    assert _count(empty_db) == len(SAMPLE_ORDERS)

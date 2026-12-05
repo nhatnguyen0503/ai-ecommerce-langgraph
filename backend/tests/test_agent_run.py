@@ -1,10 +1,21 @@
 import copy
 import json
+from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
 
-from app.agent.loop import GIVE_UP_REPLY, SYSTEM_PROMPT, run_agent
+from sqlalchemy import select
+
+from app.agent.loop import (
+    DECLINED,
+    GIVE_UP_REPLY,
+    SYSTEM_PROMPT,
+    PendingAction,
+    resume_agent,
+    run_agent,
+)
 from app.agent.tools import NOT_FOUND, ToolContext
+from app.models import Order, OrderEvent
 from app.repositories.order_repository import OrderRepository
 from app.services.order_service import OrderService
 
@@ -100,7 +111,7 @@ def test_model_fixes_a_wrong_argument_name(db, owner):
 
     assert answer == "It was delivered."
     first_tool_result = json.loads(llm.requests[1][-1]["content"])
-    assert "Wrong arguments" in first_tool_result["error"]  # the model was told what was wrong
+    assert "Invalid arguments" in first_tool_result["error"]  # the model was told what was wrong
 
 
 def test_gives_up_after_max_iterations(db, owner):
@@ -158,3 +169,99 @@ def test_logs_steps_without_arguments(db, owner, caplog):
     assert "agent tool name=get_order" in caplog.text
     assert "agent done iterations=2 total_tokens=20" in caplog.text
     assert "FI-10234" not in caplog.text  # no tool arguments in the logs
+
+
+def add_processing_order(db, owner) -> None:
+    db.add(
+        Order(
+            id="FI-20001",
+            customer_name="Owner",
+            customer_email="owner@test.fi",
+            items=[],
+            total_amount=10.0,
+            status="processing",
+            order_date=datetime(2026, 12, 1),
+            delivered_date=None,
+            user_id=owner.id,
+            shipping_street="Mannerheimintie 1 A 5",
+            shipping_postal_code="00100",
+            shipping_city="Helsinki",
+        )
+    )
+    db.commit()
+
+
+NEW_ADDRESS = {
+    "order_id": "FI-20001",
+    "street": "Hämeentie 10",
+    "postal_code": "00530",
+    "city": "Helsinki",
+}
+
+
+def test_write_tool_pauses_without_changing_anything(db, owner):
+    add_processing_order(db, owner)
+    llm = FakeLLM(tools(call("change_delivery_address", NEW_ADDRESS, call_id="call_W")))
+    messages = start("Change the address of FI-20001 to Hämeentie 10, 00530 Helsinki")
+
+    reply = run_agent(llm, "fake-model", make_ctx(db, owner), messages)
+
+    assert isinstance(reply, PendingAction)
+    assert reply.call_id == "call_W"
+    assert "Hämeentie 10, 00530 Helsinki" in reply.summary
+    assert db.get(Order, "FI-20001").shipping_street == "Mannerheimintie 1 A 5"  # not yet
+    assert len(llm.requests) == 1
+
+
+def test_approved_change_is_applied_and_the_model_answers(db, owner):
+    add_processing_order(db, owner)
+    llm = FakeLLM(
+        tools(call("change_delivery_address", NEW_ADDRESS, call_id="call_W")),
+        text("Done, the address is updated."),
+    )
+    messages = start("Change the address of FI-20001 to Hämeentie 10, 00530 Helsinki")
+    ctx = make_ctx(db, owner)
+    pending = run_agent(llm, "fake-model", ctx, messages)
+    assert isinstance(pending, PendingAction)
+
+    reply = resume_agent(llm, "fake-model", ctx, messages, pending, approved=True)
+
+    assert reply == "Done, the address is updated."
+    assert db.get(Order, "FI-20001").shipping_street == "Hämeentie 10"
+    assert db.scalar(select(OrderEvent)) is not None  # audited
+    tool_msg = llm.requests[1][-1]  # what the model saw on resume
+    assert tool_msg["tool_call_id"] == "call_W"
+
+
+def test_declined_change_changes_nothing(db, owner):
+    add_processing_order(db, owner)
+    llm = FakeLLM(
+        tools(call("change_delivery_address", NEW_ADDRESS, call_id="call_W")),
+        text("Okay, I did not change anything."),
+    )
+    messages = start("Change the address of FI-20001 to Hämeentie 10, 00530 Helsinki")
+    ctx = make_ctx(db, owner)
+    pending = run_agent(llm, "fake-model", ctx, messages)
+    assert isinstance(pending, PendingAction)
+
+    reply = resume_agent(llm, "fake-model", ctx, messages, pending, approved=False)
+
+    assert reply == "Okay, I did not change anything."
+    assert db.get(Order, "FI-20001").shipping_street == "Mannerheimintie 1 A 5"  # unchanged
+    assert db.scalar(select(OrderEvent)) is None  # no audit row
+    assert json.loads(llm.requests[1][-1]["content"]) == DECLINED  # model was told
+
+
+def test_invalid_write_arguments_do_not_ask_the_customer(db, owner):
+    add_processing_order(db, owner)
+    bad = {**NEW_ADDRESS, "postal_code": "0053"}  # 4 digits
+    llm = FakeLLM(
+        tools(call("change_delivery_address", bad)),
+        text("That postal code looks wrong, please check it."),
+    )
+    messages = start("Change FI-20001 to Hämeentie 10, 0053 Helsinki")
+
+    reply = run_agent(llm, "fake-model", make_ctx(db, owner), messages)
+
+    assert isinstance(reply, str)  # no PendingAction: nothing to confirm
+    assert "Invalid arguments" in json.loads(messages[3]["content"])["error"]

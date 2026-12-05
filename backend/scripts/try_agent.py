@@ -9,7 +9,7 @@ from groq.types.chat import ChatCompletionMessageParam
 from sqlalchemy import select
 
 from app.agent.llm import make_client
-from app.agent.loop import SYSTEM_PROMPT, run_agent
+from app.agent.loop import SYSTEM_PROMPT, PendingAction, run_agent
 from app.agent.tools import ToolContext
 from app.config import get_settings
 from app.database import SessionLocal
@@ -38,7 +38,10 @@ def main() -> None:
     for m in messages[1:]:  # skip the long system prompt
         print(m)
         print("-" * 60)
-    print("ANSWER:", answer)
+    if isinstance(answer, PendingAction):
+        print("NEEDS CONFIRMATION:", answer.summary, "(use scripts.chat to confirm)")
+    else:
+        print("ANSWER:", answer)
 
 
 if __name__ == "__main__":

@@ -1,11 +1,32 @@
 import logging
+from dataclasses import asdict, dataclass
 from datetime import datetime
 
 from app.agent.business import check_return_eligibility
-from app.models import Order, User
+from app.models import Order, OrderEvent, User
 from app.repositories.order_repository import OrderRepository
 
 logger = logging.getLogger(__name__)
+
+# The parcel can still be redirected only before it reaches the Posti pickup point.
+ADDRESS_CHANGEABLE_STATUSES = {"processing", "in_transit"}
+
+
+class AddressChangeNotAllowedError(Exception):
+    """The order is too far in delivery for the address to change."""
+
+    def __init__(self, order_id: str, status: str) -> None:
+        super().__init__(f"Address of order {order_id} cannot change in status {status}")
+        self.order_id = order_id
+        self.status = status
+
+
+@dataclass(frozen=True)
+class Address:
+    street: str
+    postal_code: str
+    city: str
+    """"""
 
 
 class OrderNotFoundError(Exception):
@@ -69,3 +90,42 @@ class OrderService:
             result["days_since_delivery"],
         )
         return result
+
+    def change_shipping_address(self, order_id: str, viewer: User, new: Address) -> bool:
+        """Change the delivery address and record it in order_events, in one transaction.
+
+        Returns True if the address changed, False if it already was `new` (idempotent).
+        """
+        order = self.get_order_for(order_id, viewer)  # ownership: someone else's -> not found
+        if order.status not in ADDRESS_CHANGEABLE_STATUSES:
+            raise AddressChangeNotAllowedError(order.id, order.status)
+
+        old = _address_of(order)
+        if old == new:
+            return False  # nothing to do, no audit row
+
+        order.shipping_street = new.street
+        order.shipping_postal_code = new.postal_code
+        order.shipping_city = new.city
+        self.repo.add_event(
+            OrderEvent(
+                order_id=order.id,
+                event_type="address_changed",
+                actor_user_id=viewer.id,
+                details={"old": asdict(old) if old else None, "new": asdict(new)},
+            )
+        )
+        self.repo.commit()  # the new address and the audit row are saved together
+        logger.info("Shipping address changed: order=%s user_id=%s", order.id, viewer.id)
+        return True
+
+
+def _address_of(order: Order) -> Address | None:
+    """The order's current address, or None for old orders without one."""
+    if not (order.shipping_street and order.shipping_postal_code and order.shipping_city):
+        return None
+    return Address(
+        street=order.shipping_street,
+        postal_code=order.shipping_postal_code,
+        city=order.shipping_city,
+    )
