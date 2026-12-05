@@ -16,7 +16,7 @@ agent framework does under the hood.
   and crashes inside a tool all become `{"error": ...}`, so the model can correct itself.
 - **Multi-turn chat** (`scripts/chat.py`): the conversation is kept between questions, so
   the customer can say "Can I return it?" after asking about an order.
-- **Tests**: 29 tests, including the whole loop with a scripted fake LLM (no network,
+- **Tests**: 48 tests, including the whole loop with a scripted fake LLM (no network,
   no tokens, runs in CI).
 
 ## How it maps to LangGraph
@@ -41,18 +41,6 @@ agent framework does under the hood.
   draw than nested `if` statements.
 - **Tracing integration**: every step can be sent to LangSmith without custom logging.
 
-## What I learned
-
-- The LLM does not remember anything. The "memory" is the `messages` list that I send
-  again on every call, so long conversations cost more tokens.
-- The LLM only chooses the tool. Access control and business rules (who owns the order,
-  the 14-day window) must live in code, because a prompt can be ignored or manipulated.
-- LLM output is untrusted input. The tool runner must validate it, never crash, and return
-  clear errors so the model can fix its own mistakes.
-- One customer question can mean several LLM calls (ask for a tool, then read the result).
-  This is why agents are slower and more expensive than a single chatbot reply.
-- A scripted fake LLM makes agent tests fast, free and deterministic.
-
 ## Production-style tools (item 15)
 
 - **One source of truth for arguments**: each tool has a Pydantic model (`OrderIdArgs`,
@@ -67,3 +55,18 @@ agent framework does under the hood.
   customer yes/no; `resume_agent` then runs the tool (or reports that the customer declined)
   and continues. This is the hand-written version of LangGraph's `interrupt()` and
   `Command(resume=...)`.
+
+## What I learned
+
+- The LLM does not remember anything. The "memory" is the `messages` list that I send
+  again on every call, so long conversations cost more tokens.
+- The LLM only chooses the tool. Access control and business rules (who owns the order,
+  the 14-day window) must live in code, because a prompt can be ignored or manipulated.
+- LLM output is untrusted input. The tool runner must validate it, never crash, and return
+  clear errors so the model can fix its own mistakes.
+- One customer question can mean several LLM calls (ask for a tool, then read the result).
+  This is why agents are slower and more expensive than a single chatbot reply.
+- A scripted fake LLM makes agent tests fast, free and deterministic.
+- Write tools need more safety than read tools: a business rule in code, an audit row, and
+  a confirmation that the customer gives to our code, not to the LLM. When I told the agent
+  "I already confirmed", the model believed me, but the code still asked.
