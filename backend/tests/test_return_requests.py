@@ -73,8 +73,9 @@ def test_auto_approved_request_cannot_be_decided(db, owner, admin_user, approved
         service(db).decide_return_request(request.id, admin_user, approved=approved)
 
     db.refresh(request)
-    assert request.status == "auto_approved"         # unchanged
-    assert request.decided_by_user_id is None        # nobody "decided" it
+    assert request.status == "auto_approved"  # unchanged
+    assert request.decided_by_user_id is None  # nobody "decided" it
+
 
 def test_unknown_request_id_is_rejected(db, admin_user):
     with pytest.raises(ReturnRequestNotPendingError):

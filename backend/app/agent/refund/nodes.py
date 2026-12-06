@@ -1,0 +1,150 @@
+"""Graph nodes. The LLM only reads the intent and writes the reply; every decision is code."""
+
+import logging
+from typing import Literal
+
+from langchain_core.messages import AIMessage
+from langgraph.runtime import Runtime
+from langgraph.types import interrupt
+
+from app.agent.refund.context import GraphContext
+from app.agent.refund.state import AgentState, OrderFacts
+from app.services.order_service import OrderNotFoundError
+
+logger = logging.getLogger(__name__)
+
+
+def extract_intent(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
+    intent = runtime.context.llm.extract_intent(state["messages"])
+    update: dict = {"wants_return": intent.wants_return}
+    if intent.order_id:
+        update["order_id"] = intent.order_id.strip().upper()
+    return update
+
+
+def route_after_extract(state: AgentState) -> Literal["lookup_order", "respond"]:
+    return "lookup_order" if state.get("order_id") else "respond"
+
+
+def lookup_order(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
+    ctx = runtime.context
+    order_id = state["order_id"]
+    assert order_id is not None, "routing only reaches this node with an order id"
+    try:
+        # Issue 1: ownership check. Someone else's order looks like a missing one.
+        order = ctx.service.get_order_for(order_id, ctx.viewer)
+    except OrderNotFoundError:
+        return {"order": None}
+    facts: OrderFacts = {
+        "id": order.id,
+        "status": order.status,
+        "total_amount": order.total_amount,
+        "delivered_date": order.delivered_date.date().isoformat() if order.delivered_date else None,
+    }
+    return {"order": facts}
+
+
+def route_after_lookup(state: AgentState) -> Literal["check_eligibility", "respond"]:
+    if not state.get("order") or not state.get("wants_return"):
+        return "respond"
+    return "check_eligibility"
+
+
+def check_eligibility(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
+    ctx = runtime.context
+    order_id = state["order_id"]
+    assert order_id is not None, "routing only reaches this node with an order id"
+    result = ctx.service.get_return_eligibility(order_id, viewer=ctx.viewer)
+    return {"eligibility": result}
+
+
+def route_after_eligibility(state: AgentState) -> Literal["approval_gate", "respond"]:
+    eligibility = state.get("eligibility") or {}
+    if not eligibility or not eligibility.get("eligible"):
+        return "respond"
+    return "approval_gate"
+
+
+def approval_gate(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
+    """No side effects: decide only. Issue 4: the amount is the order total, nothing else."""
+    amount = state["order"]["total_amount"]
+    status = "auto_approved" if amount <= runtime.context.refund_ceiling_eur else "pending"
+    return {"approval_status": status}
+
+
+def route_after_approval_gate(state: AgentState) -> Literal["escalate_for_approval", "finalize"]:
+    return "escalate_for_approval" if state["approval_status"] == "pending" else "finalize"
+
+
+def escalate_for_approval(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
+    """Side effect in its OWN node: it finishes (and is checkpointed) before the pause,
+    so the row is written once even though the next node is re-run on resume."""
+    ctx = runtime.context
+    order_id = state["order_id"]
+    assert order_id is not None, "routing only reaches this node with an order id"
+    request = ctx.service.open_return_request(
+        order_id,
+        ctx.viewer,
+        reason="Return requested in chat",
+        thread_id=ctx.thread_id,
+        status="pending",
+    )
+    return {"return_request_id": request.id}
+
+
+def wait_for_decision(state: AgentState) -> dict:
+    """The pause point. Nothing before interrupt() may have side effects (it re-runs on resume).
+    The admin API decides the request in the database BEFORE resuming (issue 6)."""
+    decision = interrupt(
+        {
+            "return_request_id": state["return_request_id"],
+            "order_id": state["order_id"],
+            "amount_eur": state["order"]["total_amount"],
+        }
+    )
+    return {"approval_status": "approved" if decision.get("approved") else "rejected"}
+
+
+def finalize(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
+    ctx = runtime.context
+    order_id = state["order_id"]
+    assert order_id is not None, "routing only reaches this node with an order id"
+    status = state["approval_status"]
+    assert status is not None
+    amount = state["order"]["total_amount"]
+    update: dict = {}
+    if status == "auto_approved":
+        # No row yet on this path (the pending path wrote it in escalate_for_approval,
+        # and the admin API already stored the decision before resuming).
+        request = ctx.service.open_return_request(
+            order_id,
+            ctx.viewer,
+            reason="Return requested in chat",
+            thread_id=ctx.thread_id,
+            status="auto_approved",
+        )
+        update["return_request_id"] = request.id
+    logger.info("refund finished order=%s status=%s", order_id, status)
+    update["outcome_note"] = f"Refund of {amount:.2f} EUR was {status.replace('_', ' ')}."
+    return update
+
+
+def respond(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
+    """Issue 5: the LLM gets only these facts, never the customer's name or email."""
+    facts: list[str] = []
+    if not state.get("order_id"):
+        facts.append("No order id yet: ask for the order code, e.g. FI-10234.")
+    elif not state.get("order"):
+        facts.append(f"No order {state['order_id']} found for this customer.")
+    else:
+        facts.append(f"order={state['order']}")
+    if state.get("eligibility"):
+        facts.append(f"eligibility={state['eligibility']}")
+    if state.get("approval_status") == "pending":
+        facts.append(
+            "The refund was sent to a human for approval; the customer will be told the result."
+        )
+    elif state.get("outcome_note"):
+        facts.append(f"outcome={state['outcome_note']}")
+    reply = runtime.context.llm.write_reply(state["messages"], "\n".join(facts))
+    return {"messages": [AIMessage(content=reply)]}
