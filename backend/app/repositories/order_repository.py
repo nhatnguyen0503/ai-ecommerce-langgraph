@@ -1,9 +1,12 @@
 from collections.abc import Sequence
+from datetime import datetime
+from typing import Any, cast
 
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
-from app.models import Order, OrderEvent
+from app.models import Order, OrderEvent, ReturnRequest
 
 
 class OrderRepository:
@@ -25,3 +28,18 @@ class OrderRepository:
 
     def commit(self) -> None:
         self.session.commit()
+
+    def add_return_request(self, request: ReturnRequest) -> None:
+        self.session.add(request)
+
+    def decide_if_pending(
+        self, request_id: int, status: str, admin_id: int, decided_at: datetime
+    ) -> bool:
+        """One atomic UPDATE: only a row that is still 'pending' changes."""
+        stmt = (
+            update(ReturnRequest)
+            .where(ReturnRequest.id == request_id, ReturnRequest.status == "pending")
+            .values(status=status, decided_by_user_id=admin_id, decided_at=decided_at)
+        )
+        result = cast(CursorResult[Any], self.session.execute(stmt))
+        return result.rowcount == 1
