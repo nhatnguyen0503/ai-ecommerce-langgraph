@@ -7,6 +7,7 @@ from datetime import timedelta
 
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
 
 from app.agent.refund.context import GraphContext, Intent
 from app.agent.refund.graph import build_graph
@@ -57,17 +58,21 @@ def add_order(db, owner, order_id: str, total: float, delivered_days_ago: int | 
     db.commit()
 
 
-def run(db, viewer, llm: FakeSupportLLM, text: str = "hi", thread_id: str = "t-1"):
-    """Run one customer turn. Returns (graph, config) so a test can inspect the saved state."""
-    graph = build_graph(InMemorySaver())
-    config = {"configurable": {"thread_id": thread_id}}
-    ctx = GraphContext(
+def make_context(db, viewer, llm, thread_id: str = "t-1") -> GraphContext:
+    return GraphContext(
         service=OrderService(OrderRepository(db), window_days=14),
         viewer=viewer,
         llm=llm,
         thread_id=thread_id,
         refund_ceiling_eur=100.0,
     )
+
+
+def run(db, viewer, llm: FakeSupportLLM, text: str = "hi", thread_id: str = "t-1", saver=None):
+    """Run one customer turn. Returns (graph, config) so a test can inspect the saved state."""
+    graph = build_graph(saver or InMemorySaver())
+    config = {"configurable": {"thread_id": thread_id}}
+    ctx = make_context(db, viewer, llm, thread_id)
     graph.invoke({"messages": [HumanMessage(text)]}, config, context=ctx)
     return graph, config
 
@@ -182,3 +187,78 @@ def test_large_refund_pauses_for_an_admin(db, owner):
     assert request.status == "pending"
     assert request.thread_id == "t-1"
     assert llm.facts == []  # respond has not run yet
+
+
+# --- resuming after the admin decides ---
+
+
+def test_interrupt_payload_has_only_ids_and_amount(db, owner):
+    add_order(db, owner, "FI-30001", total=219.0, delivered_days_ago=3)
+    llm = FakeSupportLLM(Intent(order_id="FI-30001", wants_return=True))
+
+    graph, config = run(db, owner, llm)
+
+    snap = graph.get_state(config)
+
+    assert snap.next == ("wait_for_decision",)  # paused at interrupt()
+    payload = snap.tasks[0].interrupts[0].value
+    assert payload.keys() == {"return_request_id", "order_id", "amount_eur"}
+    assert payload["order_id"] == "FI-30001"
+    assert payload["amount_eur"] == 219.0
+
+
+def test_admin_approval_resumes_and_replies(db, owner, admin_user):
+    add_order(db, owner, "FI-30001", total=219.0, delivered_days_ago=3)
+    llm = FakeSupportLLM(Intent(order_id="FI-30001", wants_return=True))
+    graph, config = run(db, owner, llm)
+    request_id = graph.get_state(config).values["return_request_id"]
+
+    # The admin API stores the decision first, then resumes the graph.
+    ctx = make_context(db, owner, llm)
+    ctx.service.decide_return_request(request_id, admin_user, approved=True)
+    result = graph.invoke(Command(resume={"approved": True}), config, context=ctx)
+    assert graph.get_state(config).next == ()  # finished, no longer paused
+    assert result["approval_status"] == "approved"
+    assert "approved" in result["outcome_note"]
+    assert isinstance(result["messages"][-1], AIMessage)
+    assert len(llm.facts) == 1  # respond ran exactly once
+    assert return_requests(db) == 1  # no duplicate row on resume
+    assert db.get(ReturnRequest, request_id).status == "approved"
+
+
+def test_admin_rejection_resumes_and_replies(db, owner, admin_user):
+    add_order(db, owner, "FI-30001", total=219.0, delivered_days_ago=3)
+    llm = FakeSupportLLM(Intent(order_id="FI-30001", wants_return=True))
+    graph, config = run(db, owner, llm)
+    request_id = graph.get_state(config).values["return_request_id"]
+
+    # The admin API stores the decision first, then resumes the graph.
+    ctx = make_context(db, owner, llm)
+    ctx.service.decide_return_request(request_id, admin_user, approved=False)
+    result = graph.invoke(Command(resume={"approved": False}), config, context=ctx)
+
+    assert graph.get_state(config).next == ()  # finished, no longer paused
+    assert result["approval_status"] == "rejected"
+    assert "rejected" in result["outcome_note"]
+    assert isinstance(result["messages"][-1], AIMessage)
+    assert len(llm.facts) == 1  # respond ran exactly once
+    assert return_requests(db) == 1  # no duplicate row on resume
+    assert db.get(ReturnRequest, request_id).status == "rejected"
+
+
+def test_resume_works_with_a_new_graph_on_the_same_checkpointer(db, owner, admin_user):
+    add_order(db, owner, "FI-30001", total=219.0, delivered_days_ago=3)
+    llm = FakeSupportLLM(Intent(order_id="FI-30001", wants_return=True))
+    saver = InMemorySaver()  # shared storage, like Postgres in production
+    graph_a, config = run(db, owner, llm, saver=saver)
+    request_id = graph_a.get_state(config).values["return_request_id"]
+
+    # "Restart": a brand-new graph object that only shares the checkpointer.
+    graph_b = build_graph(saver)
+    ctx = make_context(db, owner, llm)
+    ctx.service.decide_return_request(request_id, admin_user, approved=True)
+    result = graph_b.invoke(Command(resume={"approved": True}), config, context=ctx)
+
+    assert graph_b.get_state(config).next == ()
+    assert result["approval_status"] == "approved"
+    assert return_requests(db) == 1
