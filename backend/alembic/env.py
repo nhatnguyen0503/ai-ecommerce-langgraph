@@ -22,6 +22,15 @@ target_metadata = Base.metadata
 # my_important_option = config.get_main_option("my_important_option")
 # ... etc.
 
+LANGGRAPH_TABLE_PREFIX = "checkpoint"
+
+
+def include_name(name, type_, parent_names) -> bool:
+    """Skip LangGraph's checkpoint tables: setup() owns them, not our migrations."""
+    if type_ == "table":
+        return not (name or "").startswith(LANGGRAPH_TABLE_PREFIX)
+    return True
+
 
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode.
@@ -41,6 +50,7 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        include_name=include_name,
     )
 
     with context.begin_transaction():
@@ -65,6 +75,7 @@ def run_migrations_online() -> None:
             connection=connection,
             target_metadata=target_metadata,
             render_as_batch=connection.dialect.name == "sqlite",
+            include_name=include_name,
         )
 
         with context.begin_transaction():
