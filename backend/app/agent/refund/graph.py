@@ -8,10 +8,12 @@ from app.agent.refund import nodes
 from app.agent.refund.context import GraphContext
 from app.agent.refund.state import AgentState
 
+RefundGraph = CompiledStateGraph[AgentState, GraphContext, AgentState, AgentState]
+
 
 def build_graph(
     checkpointer: BaseCheckpointSaver | None = None,
-) -> CompiledStateGraph[AgentState, GraphContext, AgentState, AgentState]:
+) -> RefundGraph:
     graph = StateGraph(AgentState, context_schema=GraphContext)
 
     graph.add_node("extract_intent", nodes.extract_intent)
