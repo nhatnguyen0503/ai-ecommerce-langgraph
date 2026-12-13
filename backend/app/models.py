@@ -40,11 +40,17 @@ class ReturnRequest(Base):
     order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), index=True)
     reason: Mapped[str]
     amount_eur: Mapped[Decimal] = mapped_column(Numeric(10, 2))
-    status: Mapped[str] = mapped_column(server_default="pending")  # pending | approved | rejected
+    # pending | approved | rejected | auto_approved
+    status: Mapped[str] = mapped_column(server_default="pending")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
     )
+
+    # NEW: which conversation to resume, and who decided
+    thread_id: Mapped[str | None] = mapped_column(index=True)
+    decided_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class User(Base):

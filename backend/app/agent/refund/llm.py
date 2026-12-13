@@ -1,0 +1,41 @@
+"""Groq implementation of SupportLLM (the graph only knows the Protocol)."""
+
+from langchain_core.messages import AnyMessage, SystemMessage
+from langchain_groq import ChatGroq
+
+from app.agent.refund.context import Intent
+from app.config import get_settings
+
+EXTRACT_PROMPT = (
+    "You read a customer-support chat for a Finnish web shop and extract the latest request. "
+    "Order codes look like FI-10234. Set wants_return=true only if the customer clearly wants "
+    "to return an item or get a refund."
+)
+
+REPLY_PROMPT = (
+    "You are a friendly, concise support agent. Write ONE short reply (2-4 sentences) "
+    "using only the FACTS below. Do not invent policies, amounts or dates. "
+    "Reply in the customer's language.\n\nFACTS:\n"
+)
+
+
+class GroqSupportLLM:
+    def __init__(self) -> None:
+        settings = get_settings()
+        self._chat = ChatGroq(
+            model_name=settings.groq_model,  # field name; "model" is only an alias
+            api_key=settings.groq_api_key,
+            temperature=0,
+        )
+
+    def extract_intent(self, messages: list[AnyMessage]) -> Intent:
+        structured = self._chat.with_structured_output(Intent)
+        result = structured.invoke([SystemMessage(EXTRACT_PROMPT), *messages])
+        if isinstance(result, Intent):
+            return result
+        return Intent()  # no order id, no return
+
+    def write_reply(self, messages: list[AnyMessage], facts: str) -> str:
+        result = self._chat.invoke([SystemMessage(REPLY_PROMPT + facts), *messages])
+        content = result.content
+        return content if isinstance(content, str) else str(content)

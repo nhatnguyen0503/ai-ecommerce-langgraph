@@ -371,6 +371,11 @@ pickup point yet (try `FI-10239` as Aino; `FI-10240` is already at the pickup po
 any change, the chat asks you to confirm with `y`/`n`; every change is recorded in the
 `order_events` table.
 
+### 6. Refund graph (LangGraph, human-in-the-loop)
+
+Refunds over 100 EUR pause the graph until an admin decides; the state survives a restart.
+See [docs/refund-graph.md](docs/refund-graph.md) for the design and how to run the demo.
+
 ## Notes / what's mocked vs. real
 
 - **Orders**: seeded into the database by `seed.py`. In production this would be a

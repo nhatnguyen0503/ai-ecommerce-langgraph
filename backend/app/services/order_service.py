@@ -1,9 +1,11 @@
 import logging
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from decimal import Decimal
 
 from app.agent.business import check_return_eligibility
-from app.models import Order, OrderEvent, User
+from app.clock import utc_now_naive
+from app.models import Order, OrderEvent, ReturnRequest, User
 from app.repositories.order_repository import OrderRepository
 
 logger = logging.getLogger(__name__)
@@ -19,6 +21,10 @@ class AddressChangeNotAllowedError(Exception):
         super().__init__(f"Address of order {order_id} cannot change in status {status}")
         self.order_id = order_id
         self.status = status
+
+
+class ReturnRequestNotPendingError(Exception):
+    """The request was already decided (or does not exist)."""
 
 
 @dataclass(frozen=True)
@@ -118,6 +124,37 @@ class OrderService:
         self.repo.commit()  # the new address and the audit row are saved together
         logger.info("Shipping address changed: order=%s user_id=%s", order.id, viewer.id)
         return True
+
+    def open_return_request(
+        self, order_id: str, viewer: User, reason: str, thread_id: str, status: str
+    ) -> ReturnRequest:
+        """Record a refund request for the FULL order total.
+
+        The amount always comes from the order, never from the customer or the LLM.
+        """
+        order = self.get_order_for(order_id, viewer)  # ownership: someone else's -> not found
+        request = ReturnRequest(
+            order_id=order.id,
+            reason=reason,
+            amount_eur=Decimal(str(order.total_amount)),
+            status=status,  # "pending" or "auto_approved"
+            thread_id=thread_id,
+        )
+        self.repo.add_return_request(request)
+        self.repo.commit()
+        return request
+
+    def decide_return_request(self, request_id: int, admin: User, approved: bool) -> None:
+        """Approve or reject a pending request exactly once, even under concurrent clicks."""
+        changed = self.repo.decide_if_pending(
+            request_id,
+            status="approved" if approved else "rejected",
+            admin_id=admin.id,
+            decided_at=utc_now_naive(),
+        )
+        if not changed:
+            raise ReturnRequestNotPendingError(str(request_id))
+        self.repo.commit()
 
 
 def _address_of(order: Order) -> Address | None:
