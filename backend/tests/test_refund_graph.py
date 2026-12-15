@@ -5,6 +5,7 @@ Each test follows one path of the graph. Resuming after an admin decision is tes
 
 from datetime import timedelta
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
@@ -85,7 +86,7 @@ def return_requests(db) -> int:
 
 
 def test_asks_for_an_order_id_when_none_is_given(db, owner):
-    llm = FakeSupportLLM(Intent(order_id=None, wants_return=False))
+    llm = FakeSupportLLM(Intent(order_id=None, kind="order_status"))
 
     graph, config = run(db, owner, llm, "Hello")
 
@@ -97,7 +98,7 @@ def test_asks_for_an_order_id_when_none_is_given(db, owner):
 
 def test_status_question_skips_the_return_check(db, owner):
     add_order(db, owner, "FI-30001", total=50.0, delivered_days_ago=None)
-    llm = FakeSupportLLM(Intent(order_id="FI-30001", wants_return=False))
+    llm = FakeSupportLLM(Intent(order_id="FI-30001", kind="order_status"))
 
     graph, config = run(db, owner, llm, "Where is my order FI-30001?")
 
@@ -109,7 +110,7 @@ def test_status_question_skips_the_return_check(db, owner):
 
 def test_other_customers_order_is_treated_as_missing(db, owner, other_customer):
     add_order(db, owner, "FI-30001", total=219.0, delivered_days_ago=3)
-    llm = FakeSupportLLM(Intent(order_id="FI-30001", wants_return=True))
+    llm = FakeSupportLLM(Intent(order_id="FI-30001", kind="return"))
 
     graph, config = run(db, other_customer, llm)
 
@@ -122,7 +123,7 @@ def test_other_customers_order_is_treated_as_missing(db, owner, other_customer):
 
 def test_undelivered_order_cannot_be_returned(db, owner):
     add_order(db, owner, "FI-30001", total=50.0, delivered_days_ago=None)
-    llm = FakeSupportLLM(Intent(order_id="FI-30001", wants_return=True))
+    llm = FakeSupportLLM(Intent(order_id="FI-30001", kind="return"))
 
     graph, config = run(db, owner, llm)
 
@@ -135,7 +136,7 @@ def test_undelivered_order_cannot_be_returned(db, owner):
 
 def test_order_outside_the_return_window_is_refused(db, owner):
     add_order(db, owner, "FI-30001", total=50.0, delivered_days_ago=20)
-    llm = FakeSupportLLM(Intent(order_id="FI-30001", wants_return=True))
+    llm = FakeSupportLLM(Intent(order_id="FI-30001", kind="return"))
 
     graph, config = run(db, owner, llm)
 
@@ -147,7 +148,7 @@ def test_order_outside_the_return_window_is_refused(db, owner):
 
 def test_small_refund_is_auto_approved(db, owner):
     add_order(db, owner, "FI-30001", total=50.0, delivered_days_ago=1)
-    llm = FakeSupportLLM(Intent(order_id="FI-30001", wants_return=True))
+    llm = FakeSupportLLM(Intent(order_id="FI-30001", kind="return"))
 
     graph, config = run(db, owner, llm)
 
@@ -161,7 +162,7 @@ def test_small_refund_is_auto_approved(db, owner):
 
 def test_llm_never_sees_the_customers_name_or_email(db, owner):
     add_order(db, owner, "FI-30001", total=50.0, delivered_days_ago=1)
-    llm = FakeSupportLLM(Intent(order_id="FI-30001", wants_return=True))
+    llm = FakeSupportLLM(Intent(order_id="FI-30001", kind="return"))
 
     run(db, owner, llm)
 
@@ -176,7 +177,7 @@ def test_llm_never_sees_the_customers_name_or_email(db, owner):
 
 def test_large_refund_pauses_for_an_admin(db, owner):
     add_order(db, owner, "FI-30001", total=219.0, delivered_days_ago=3)
-    llm = FakeSupportLLM(Intent(order_id="FI-30001", wants_return=True))
+    llm = FakeSupportLLM(Intent(order_id="FI-30001", kind="return"))
 
     graph, config = run(db, owner, llm)
 
@@ -186,7 +187,7 @@ def test_large_refund_pauses_for_an_admin(db, owner):
     request = db.get(ReturnRequest, snap.values["return_request_id"])
     assert request.status == "pending"
     assert request.thread_id == "t-1"
-    assert llm.facts == []  # respond has not run yet
+    assert llm.facts == []
 
 
 # --- resuming after the admin decides ---
@@ -194,7 +195,7 @@ def test_large_refund_pauses_for_an_admin(db, owner):
 
 def test_interrupt_payload_has_only_ids_and_amount(db, owner):
     add_order(db, owner, "FI-30001", total=219.0, delivered_days_ago=3)
-    llm = FakeSupportLLM(Intent(order_id="FI-30001", wants_return=True))
+    llm = FakeSupportLLM(Intent(order_id="FI-30001", kind="return"))
 
     graph, config = run(db, owner, llm)
 
@@ -209,7 +210,7 @@ def test_interrupt_payload_has_only_ids_and_amount(db, owner):
 
 def test_admin_approval_resumes_and_replies(db, owner, admin_user):
     add_order(db, owner, "FI-30001", total=219.0, delivered_days_ago=3)
-    llm = FakeSupportLLM(Intent(order_id="FI-30001", wants_return=True))
+    llm = FakeSupportLLM(Intent(order_id="FI-30001", kind="return"))
     graph, config = run(db, owner, llm)
     request_id = graph.get_state(config).values["return_request_id"]
 
@@ -228,7 +229,7 @@ def test_admin_approval_resumes_and_replies(db, owner, admin_user):
 
 def test_admin_rejection_resumes_and_replies(db, owner, admin_user):
     add_order(db, owner, "FI-30001", total=219.0, delivered_days_ago=3)
-    llm = FakeSupportLLM(Intent(order_id="FI-30001", wants_return=True))
+    llm = FakeSupportLLM(Intent(order_id="FI-30001", kind="return"))
     graph, config = run(db, owner, llm)
     request_id = graph.get_state(config).values["return_request_id"]
 
@@ -248,7 +249,7 @@ def test_admin_rejection_resumes_and_replies(db, owner, admin_user):
 
 def test_resume_works_with_a_new_graph_on_the_same_checkpointer(db, owner, admin_user):
     add_order(db, owner, "FI-30001", total=219.0, delivered_days_ago=3)
-    llm = FakeSupportLLM(Intent(order_id="FI-30001", wants_return=True))
+    llm = FakeSupportLLM(Intent(order_id="FI-30001", kind="return"))
     saver = InMemorySaver()  # shared storage, like Postgres in production
     graph_a, config = run(db, owner, llm, saver=saver)
     request_id = graph_a.get_state(config).values["return_request_id"]
@@ -262,3 +263,53 @@ def test_resume_works_with_a_new_graph_on_the_same_checkpointer(db, owner, admin
     assert graph_b.get_state(config).next == ()
     assert result["approval_status"] == "approved"
     assert return_requests(db) == 1
+
+
+# --- routing by intent ---------------------------------------------------------------
+
+
+def test_product_question_does_not_look_up_any_order(db, owner):
+    llm = FakeSupportLLM(Intent(order_id=None, kind="product_question"))
+
+    graph, config = run(db, owner, llm, "Do you have this jacket in size M?")
+
+    snap = graph.get_state(config)
+    assert snap.next == ()
+    assert "order" not in snap.values  # lookup_order never ran
+    assert "Product questions" in llm.facts[0]
+    assert "order code" not in llm.facts[0]  # must not ask for an order code
+
+
+def test_cancel_is_not_available_yet(db, owner):
+    add_order(db, owner, "FI-30001", total=50.0, delivered_days_ago=None)  # in transit
+    llm = FakeSupportLLM(Intent(order_id="FI-30001", kind="cancel"))
+
+    graph, config = run(db, owner, llm, "Please cancel my order FI-30001")
+
+    snap = graph.get_state(config)
+    assert snap.next == ()
+    assert snap.values["order"]["id"] == "FI-30001"  # the order was looked up
+    assert "eligibility" not in snap.values  # no return check for a cancel
+    assert "not available yet" in llm.facts[0]
+    assert return_requests(db) == 0
+
+
+def test_unclear_message_asks_what_the_customer_needs(db, owner):
+    llm = FakeSupportLLM(Intent(order_id=None, kind="other"))
+
+    graph, config = run(db, owner, llm, "Hello")
+
+    snap = graph.get_state(config)
+    assert snap.next == ()
+    assert "order" not in snap.values  # nothing to look up
+    assert "unclear" in llm.facts[0]
+
+
+@pytest.mark.parametrize("kind", ["order_status", "cancel", "product_question"])
+def test_only_a_return_request_can_create_a_return(db, owner, kind):
+    add_order(db, owner, "FI-30001", total=50.0, delivered_days_ago=1)
+    llm = FakeSupportLLM(Intent(order_id="FI-30001", kind=kind))
+
+    run(db, owner, llm)
+
+    assert return_requests(db) == 0

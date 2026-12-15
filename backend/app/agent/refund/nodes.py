@@ -16,14 +16,19 @@ logger = logging.getLogger(__name__)
 
 def extract_intent(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
     intent = runtime.context.llm.extract_intent(state["messages"])
-    update: dict = {"wants_return": intent.wants_return}
+    update: dict = {"intent_kind": intent.kind}
     if intent.order_id:
         update["order_id"] = intent.order_id.strip().upper()
     return update
 
 
 def route_after_extract(state: AgentState) -> Literal["lookup_order", "respond"]:
-    return "lookup_order" if state.get("order_id") else "respond"
+    kind = state.get("intent_kind", "other")
+    if kind in ("product_question", "other"):
+        return "respond"
+    if not state.get("order_id"):
+        return "respond"
+    return "lookup_order"
 
 
 def lookup_order(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
@@ -45,7 +50,7 @@ def lookup_order(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
 
 
 def route_after_lookup(state: AgentState) -> Literal["check_eligibility", "respond"]:
-    if not state.get("order") or not state.get("wants_return"):
+    if not state.get("order") or state.get("intent_kind") != "return":
         return "respond"
     return "check_eligibility"
 
@@ -131,13 +136,24 @@ def finalize(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
 
 def respond(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
     """Issue 5: the LLM gets only these facts, never the customer's name or email."""
+    kind = state.get("intent_kind", "other")
     facts: list[str] = []
-    if not state.get("order_id"):
+    if kind == "product_question":
+        facts.append("Product questions are not supported yet: offer help with orders instead.")
+    elif kind == "other" and not state.get("order_id"):
+        facts.append("The request is unclear: ask how you can help with an order.")
+    elif not state.get("order_id"):
         facts.append("No order id yet: ask for the order code, e.g. FI-10234.")
     elif not state.get("order"):
         facts.append(f"No order {state['order_id']} found for this customer.")
     else:
         facts.append(f"order={state['order']}")
+        if kind == "cancel":
+            facts.append(
+                "Cancelling in chat is not available yet: "
+                "tell the customer support will contact them."
+            )
+
     if state.get("eligibility"):
         facts.append(f"eligibility={state['eligibility']}")
     if state.get("approval_status") == "pending":
