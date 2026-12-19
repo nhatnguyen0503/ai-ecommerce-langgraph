@@ -6,9 +6,30 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
 
+ORDER_STATUSES = (
+    "processing",
+    "in_transit",
+    "ready_for_pickup",
+    "delivered",
+    "cancellation_requested",
+    "cancelled",
+    "returned",
+)
+
+ORDER_EVENT_TYPES = (
+    "address_changed",
+    "cancelled",
+    "cancellation_requested",
+    "intercept_failed",
+    "return_label_created",
+    "return_received",
+    "refund_issued",
+)
+
 
 class Order(Base):
     __tablename__ = "orders"
+    __table_args__ = (CheckConstraint(f"status IN {ORDER_STATUSES}", name="ck_orders_status"),)
 
     id: Mapped[str] = mapped_column(primary_key=True)
     customer_name: Mapped[str]
@@ -73,7 +94,7 @@ class OrderEvent(Base):
 
     __tablename__ = "order_events"
     __table_args__ = (
-        CheckConstraint("event_type IN ('address_changed')", name="ck_order_events_event_type"),
+        CheckConstraint(f"event_type IN {ORDER_EVENT_TYPES}", name="ck_order_events_event_type"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -81,6 +102,24 @@ class OrderEvent(Base):
     event_type: Mapped[str]
     actor_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     details: Mapped[dict] = mapped_column(JSON)  # e.g. {"old": {...}, "new": {...}}
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.CURRENT_TIMESTAMP(),
+    )
+
+
+class Refund(Base):
+    """One refund per order, at most. The unique order_id makes refunding twice impossible."""
+
+    __tablename__ = "refunds"
+    __table_args__ = (
+        CheckConstraint("reason IN ('cancellation', 'return')", name="ck_refunds_reason"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), unique=True)
+    amount_eur: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    reason: Mapped[str]
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.CURRENT_TIMESTAMP(),
