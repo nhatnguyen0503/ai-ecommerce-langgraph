@@ -5,10 +5,15 @@ from decimal import Decimal
 
 from app.agent.business import check_return_eligibility
 from app.clock import utc_now_naive
-from app.models import Order, OrderEvent, ReturnRequest, User
+from app.models import Order, OrderEvent, Refund, ReturnRequest, User
 from app.repositories.order_repository import OrderRepository
 
 logger = logging.getLogger(__name__)
+
+# Cancelling: refund at once before shipping; once moving, Posti must bring the parcel back first.
+CANCEL_NOW_STATUSES = {"processing"}
+CANCEL_BY_INTERCEPT_STATUSES = {"in_transit", "ready_for_pickup"}
+ALREADY_CANCELLING_STATUSES = {"cancellation_requested", "cancelled"}
 
 # The parcel can still be redirected only before it reaches the Posti pickup point.
 ADDRESS_CHANGEABLE_STATUSES = {"processing", "in_transit"}
@@ -19,6 +24,15 @@ class AddressChangeNotAllowedError(Exception):
 
     def __init__(self, order_id: str, status: str) -> None:
         super().__init__(f"Address of order {order_id} cannot change in status {status}")
+        self.order_id = order_id
+        self.status = status
+
+
+class OrderCannotBeCancelledError(Exception):
+    """Delivered or returned orders are returned, not cancelled."""
+
+    def __init__(self, order_id: str, status: str) -> None:
+        super().__init__(f"Order {order_id} cannot be cancelled in status {status}")
         self.order_id = order_id
         self.status = status
 
@@ -155,6 +169,81 @@ class OrderService:
         if not changed:
             raise ReturnRequestNotPendingError(str(request_id))
         self.repo.commit()
+
+    def cancel_order(self, order_id: str, viewer: User) -> str:
+        """Cancel by status. Returns the new status. Calling it twice changes nothing."""
+        order = self.get_order_for(order_id, viewer)  # ownership: someone else's -> not found
+
+        if order.status in ALREADY_CANCELLING_STATUSES:
+            return order.status  # idempotent: no new rows
+
+        previous = order.status
+        if previous in CANCEL_NOW_STATUSES:
+            order.status = "cancelled"
+            self._issue_refund(order, "cancellation", viewer.id)
+            self._add_status_event(order, "cancelled", viewer.id, {"from": previous})
+        elif previous in CANCEL_BY_INTERCEPT_STATUSES:
+            order.status = "cancellation_requested"
+            self._add_status_event(
+                order,
+                "cancellation_requested",
+                viewer.id,
+                {"from": previous, "posti": "intercept_requested"},
+            )
+        else:
+            raise OrderCannotBeCancelledError(order.id, order.status)
+
+        self.repo.commit()  # status, refund and events are saved together
+        logger.info(
+            "Order cancel: order=%s status=%s user_id=%s", order.id, order.status, viewer.id
+        )
+        return order.status
+
+    def confirm_parcel_returned(self, order_id: str, staff: User) -> Refund:
+        """Warehouse staff: the intercepted parcel is back, so complete the cancellation."""
+        order = self.get_order(order_id)  # staff are not the owner: no ownership check
+        if order.status != "cancellation_requested":
+            raise OrderCannotBeCancelledError(order.id, order.status)
+
+        order.status = "cancelled"
+        refund = self._issue_refund(order, "cancellation", staff.id)
+        self._add_status_event(order, "cancelled", staff.id, {"from": "cancellation_requested"})
+
+        self.repo.commit()
+        logger.info("Parcel returned: order=%s refund_id=%s", order.id, refund.id)
+        return refund
+
+    def _issue_refund(self, order: Order, reason: str, actor_id: int | None) -> Refund:
+        """Refund the full order total once. Does not commit: the caller commits."""
+        existing = self.repo.get_refund_for_order(order.id)
+        if existing is not None:
+            return existing  # idempotent: a second call never pays again
+        refund = Refund(
+            order_id=order.id,
+            amount_eur=Decimal(str(order.total_amount)),
+            reason=reason,
+        )
+        self.repo.add_refund(refund)
+        self._add_status_event(
+            order,
+            "refund_issued",
+            actor_id,
+            {"amount_eur": str(refund.amount_eur), "reason": reason},
+        )
+        return refund
+
+    def _add_status_event(
+        self, order: Order, event_type: str, actor_id: int | None, details: dict
+    ) -> None:
+        """One audit row in order_events (saved with the caller's commit)."""
+        self.repo.add_event(
+            OrderEvent(
+                order_id=order.id,
+                event_type=event_type,
+                actor_user_id=actor_id,
+                details=details,
+            )
+        )
 
 
 def _address_of(order: Order) -> Address | None:

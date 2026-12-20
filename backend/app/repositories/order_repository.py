@@ -6,7 +6,7 @@ from sqlalchemy import select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
-from app.models import Order, OrderEvent, ReturnRequest
+from app.models import Order, OrderEvent, Refund, ReturnRequest
 
 
 class OrderRepository:
@@ -43,3 +43,11 @@ class OrderRepository:
         )
         result = cast(CursorResult[Any], self.session.execute(stmt))
         return result.rowcount == 1
+
+    def add_refund(self, refund: Refund) -> None:
+        self.session.add(refund)
+
+    def get_refund_for_order(self, order_id: str) -> Refund | None:
+        """The refund already issued for this order, if any (an order is refunded at most once)."""
+        stmt = select(Refund).where(Refund.order_id == order_id)
+        return self.session.execute(stmt).scalar_one_or_none()
