@@ -27,3 +27,5 @@ class AgentState(TypedDict, total=False):
     approval_status: str | None
     return_request_id: int | None
     outcome_note: str | None
+    cancel_confirmed: bool | None
+    cancel_result: str | None

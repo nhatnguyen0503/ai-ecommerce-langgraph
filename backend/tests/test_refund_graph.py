@@ -13,7 +13,7 @@ from langgraph.types import Command
 from app.agent.refund.context import GraphContext, Intent
 from app.agent.refund.graph import build_graph
 from app.clock import utc_now_naive
-from app.models import Order, ReturnRequest
+from app.models import Order, Refund, ReturnRequest
 from app.repositories.order_repository import OrderRepository
 from app.services.order_service import OrderService
 
@@ -39,7 +39,14 @@ class FakeSupportLLM:
         return "reply"
 
 
-def add_order(db, owner, order_id: str, total: float, delivered_days_ago: int | None) -> None:
+def add_order(
+    db,
+    owner,
+    order_id: str,
+    total: float,
+    delivered_days_ago: int | None,
+    status: str | None = None,
+) -> None:
     """An order owned by `owner`. delivered_days_ago=None means it is still in transit."""
     now = utc_now_naive()
     delivered = delivered_days_ago is not None
@@ -50,7 +57,7 @@ def add_order(db, owner, order_id: str, total: float, delivered_days_ago: int | 
             customer_email=CUSTOMER_EMAIL,
             items=[],
             total_amount=total,
-            status="delivered" if delivered else "in_transit",
+            status=status or ("delivered" if delivered else "in_transit"),
             order_date=now - timedelta(days=30),
             delivered_date=now - timedelta(days=delivered_days_ago) if delivered else None,
             user_id=owner.id,
@@ -80,6 +87,24 @@ def run(db, viewer, llm: FakeSupportLLM, text: str = "hi", thread_id: str = "t-1
 
 def return_requests(db) -> int:
     return db.query(ReturnRequest).count()
+
+
+def refunds(db) -> int:
+    return db.query(Refund).count()
+
+
+def ask_to_cancel(db, owner, order_id: str = "FI-30001"):
+    """Customer turn: 'cancel my order'. Returns (llm, graph, config)."""
+    llm = FakeSupportLLM(Intent(order_id=order_id, kind="cancel"))
+    graph, config = run(db, owner, llm, f"Please cancel my order {order_id}")
+    return llm, graph, config
+
+
+def answer(db, owner, llm, graph, config, confirmed: bool) -> dict:
+    """Customer turn: yes/no to the confirmation question."""
+    return graph.invoke(
+        Command(resume={"confirmed": confirmed}), config, context=make_context(db, owner, llm)
+    )
 
 
 # --- paths that finish without a pause -----------------------------------------------
@@ -203,7 +228,8 @@ def test_interrupt_payload_has_only_ids_and_amount(db, owner):
 
     assert snap.next == ("wait_for_decision",)  # paused at interrupt()
     payload = snap.tasks[0].interrupts[0].value
-    assert payload.keys() == {"return_request_id", "order_id", "amount_eur"}
+    assert payload.keys() == {"type", "return_request_id", "order_id", "amount_eur"}
+    assert payload["type"] == "admin_approval"
     assert payload["order_id"] == "FI-30001"
     assert payload["amount_eur"] == 219.0
 
@@ -280,20 +306,6 @@ def test_product_question_does_not_look_up_any_order(db, owner):
     assert "order code" not in llm.facts[0]  # must not ask for an order code
 
 
-def test_cancel_is_not_available_yet(db, owner):
-    add_order(db, owner, "FI-30001", total=50.0, delivered_days_ago=None)  # in transit
-    llm = FakeSupportLLM(Intent(order_id="FI-30001", kind="cancel"))
-
-    graph, config = run(db, owner, llm, "Please cancel my order FI-30001")
-
-    snap = graph.get_state(config)
-    assert snap.next == ()
-    assert snap.values["order"]["id"] == "FI-30001"  # the order was looked up
-    assert "eligibility" not in snap.values  # no return check for a cancel
-    assert "not available yet" in llm.facts[0]
-    assert return_requests(db) == 0
-
-
 def test_unclear_message_asks_what_the_customer_needs(db, owner):
     llm = FakeSupportLLM(Intent(order_id=None, kind="other"))
 
@@ -313,3 +325,79 @@ def test_only_a_return_request_can_create_a_return(db, owner, kind):
     run(db, owner, llm)
 
     assert return_requests(db) == 0
+
+
+# --- cancelling in chat -----------------------------------------
+
+
+def test_cancel_pauses_for_customer_confirmation(db, owner):
+    add_order(db, owner, "FI-30001", total=50.0, delivered_days_ago=None, status="processing")
+
+    llm, graph, config = ask_to_cancel(db, owner)
+
+    snap = graph.get_state(config)
+    assert snap.next == ("confirm_cancel",)
+    assert snap.interrupts[0].value == {
+        "type": "customer_confirmation",
+        "action": "cancel_order",
+        "order_id": "FI-30001",
+        "status": "processing",
+    }
+    assert refunds(db) == 0  # nothing happens before the customer says yes
+    assert llm.facts == []  # respond has not run yet
+
+
+def test_confirmed_cancel_before_shipping_refunds_at_once(db, owner):
+    add_order(db, owner, "FI-30001", total=50.0, delivered_days_ago=None, status="processing")
+    llm, graph, config = ask_to_cancel(db, owner)
+
+    result = answer(db, owner, llm, graph, config, confirmed=True)
+
+    assert graph.get_state(config).next == ()
+    assert result["cancel_result"] == "cancelled"
+    assert db.get(Order, "FI-30001").status == "cancelled"
+    assert refunds(db) == 1
+    assert "refunded" in llm.facts[0]
+
+
+def test_confirmed_cancel_in_transit_waits_for_the_parcel(db, owner):
+    add_order(db, owner, "FI-30001", total=50.0, delivered_days_ago=None)  # in transit
+    llm, graph, config = ask_to_cancel(db, owner)
+
+    result = answer(db, owner, llm, graph, config, confirmed=True)
+
+    assert result["cancel_result"] == "cancellation_requested"
+    assert refunds(db) == 0  # paid only when the parcel is back
+    assert "Posti" in llm.facts[0]
+
+
+def test_customer_can_keep_the_order(db, owner):
+    add_order(db, owner, "FI-30001", total=50.0, delivered_days_ago=None, status="processing")
+    llm, graph, config = ask_to_cancel(db, owner)
+
+    result = answer(db, owner, llm, graph, config, confirmed=False)
+
+    assert result["cancel_result"] is None
+    assert db.get(Order, "FI-30001").status == "processing"
+    assert refunds(db) == 0
+    assert "keep the order" in llm.facts[0]
+
+
+def test_delivered_order_is_not_asked_to_cancel(db, owner):
+    add_order(db, owner, "FI-30001", total=50.0, delivered_days_ago=2)
+
+    llm, graph, config = ask_to_cancel(db, owner)
+
+    snap = graph.get_state(config)
+    assert snap.next == ()  # no confirmation question
+    assert "cancel_confirmed" not in snap.values
+    assert "offer a return" in llm.facts[0]
+
+
+def test_already_cancelled_order_is_not_asked_again(db, owner):
+    add_order(db, owner, "FI-30001", total=50.0, delivered_days_ago=None, status="cancelled")
+
+    llm, graph, config = ask_to_cancel(db, owner)
+
+    assert graph.get_state(config).next == ()
+    assert "already cancelled" in llm.facts[0]

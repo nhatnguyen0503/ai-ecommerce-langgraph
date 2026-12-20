@@ -9,9 +9,16 @@ from langgraph.types import interrupt
 
 from app.agent.refund.context import GraphContext
 from app.agent.refund.state import AgentState, OrderFacts
-from app.services.order_service import OrderNotFoundError
+from app.services.order_service import (
+    CANCEL_BY_INTERCEPT_STATUSES,
+    CANCEL_NOW_STATUSES,
+    OrderCannotBeCancelledError,
+    OrderNotFoundError,
+)
 
 logger = logging.getLogger(__name__)
+
+CANCELLABLE_STATUSES = CANCEL_NOW_STATUSES | CANCEL_BY_INTERCEPT_STATUSES
 
 
 def extract_intent(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
@@ -49,10 +56,18 @@ def lookup_order(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
     return {"order": facts}
 
 
-def route_after_lookup(state: AgentState) -> Literal["check_eligibility", "respond"]:
-    if not state.get("order") or state.get("intent_kind") != "return":
+def route_after_lookup(
+    state: AgentState,
+) -> Literal["check_eligibility", "confirm_cancel", "respond"]:
+    order = state.get("order")
+    kind = state.get("intent_kind")
+    if not order:
         return "respond"
-    return "check_eligibility"
+    if kind == "return":
+        return "check_eligibility"
+    if kind == "cancel" and order["status"] in CANCELLABLE_STATUSES:
+        return "confirm_cancel"
+    return "respond"
 
 
 def check_eligibility(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
@@ -102,12 +117,47 @@ def wait_for_decision(state: AgentState) -> dict:
     The admin API decides the request in the database BEFORE resuming (issue 6)."""
     decision = interrupt(
         {
+            "type": "admin_approval",
             "return_request_id": state["return_request_id"],
             "order_id": state["order_id"],
             "amount_eur": state["order"]["total_amount"],
         }
     )
     return {"approval_status": "approved" if decision.get("approved") else "rejected"}
+
+
+def confirm_cancel(state: AgentState) -> dict:
+    """The customer must confirm. No side effects here: this node re-runs on resume."""
+    order = state["order"]
+    answer = interrupt(
+        {
+            "type": "customer_confirmation",
+            "action": "cancel_order",
+            "order_id": order["id"],
+            "status": order["status"],
+        }
+    )
+    return {"cancel_confirmed": bool(answer.get("confirmed"))}
+
+
+def apply_cancellation(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
+    """Side effect in its own node, after the customer answered."""
+    if not state.get("cancel_confirmed"):
+        return {"cancel_result": None}  # the customer said no: change nothing
+
+    ctx = runtime.context
+    order_id = state["order_id"]
+    assert order_id is not None, "routing only reaches this node with an order id"
+
+    try:
+        new_status = ctx.service.cancel_order(order_id, ctx.viewer)
+    except OrderCannotBeCancelledError:
+        # The order moved on while the customer was thinking (e.g. it was delivered).
+        logger.info("cancel in chat refused order=%s", order_id)
+        return {"cancel_result": None}
+
+    logger.info("cancel in chat order=%s result=%s", order_id, new_status)
+    return {"cancel_result": new_status}
 
 
 def finalize(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
@@ -149,10 +199,20 @@ def respond(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
     else:
         facts.append(f"order={state['order']}")
         if kind == "cancel":
-            facts.append(
-                "Cancelling in chat is not available yet: "
-                "tell the customer support will contact them."
-            )
+            result = state.get("cancel_result")
+            if result == "cancelled":
+                facts.append("The order was cancelled and the full amount refunded.")
+            elif result == "cancellation_requested":
+                facts.append(
+                    "Posti was asked to stop the parcel; the refund is paid when it is back "
+                    "at the warehouse."
+                )
+            elif state.get("cancel_confirmed") is False:
+                facts.append("The customer chose to keep the order; nothing was changed.")
+            elif state["order"]["status"] in ("cancelled", "cancellation_requested"):
+                facts.append("This order is already cancelled or being cancelled.")
+            else:
+                facts.append("Delivered orders cannot be cancelled; offer a return instead.")
 
     if state.get("eligibility"):
         facts.append(f"eligibility={state['eligibility']}")
