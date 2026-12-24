@@ -6,6 +6,7 @@ Run from backend/:
         --text "I want to return order FI-10236"
     uv run python -m scripts.refund_demo resume --thread demo-1 \
         --admin-email admin@example.fi --approve
+    uv run python -m scripts.refund_demo confirm --thread c-1 --yes
 """
 
 import argparse
@@ -41,6 +42,11 @@ def parse_args() -> argparse.Namespace:
     start.add_argument("--text", required=True)
 
     resume = sub.add_parser("resume", help="Admin decides, then the graph continues.")
+    confirm = sub.add_parser("confirm", help="The customer answers yes/no to cancelling.")
+    confirm.add_argument("--thread", required=True)
+    answer = confirm.add_mutually_exclusive_group(required=True)
+    answer.add_argument("--yes", action="store_true")
+    answer.add_argument("--no", action="store_true")
     resume.add_argument("--thread", required=True)
     resume.add_argument("--admin-email", required=True)
     decision = resume.add_mutually_exclusive_group(required=True)
@@ -84,15 +90,23 @@ def run_start(
         print("Agent:", snap.values["messages"][-1].content)
 
 
+def pending_question(graph: RefundGraph, config: RunnableConfig) -> dict:
+    """The interrupt payload the thread is waiting on, or exit if it is not paused."""
+    snap = graph.get_state(config)
+    if not snap.next:
+        sys.exit("Nothing to resume for this thread.")
+    question: dict = snap.interrupts[0].value
+    return question
+
+
 def run_resume(
     db: Session, graph: RefundGraph, config: RunnableConfig, args: argparse.Namespace
 ) -> None:
     """Run the admin decision, then resume the graph."""
-    snap = graph.get_state(config)
-    if not snap.next:
-        sys.exit("Nothing to resume for this thread.")
-
-    request_id = snap.values["return_request_id"]
+    question = pending_question(graph, config)
+    if question["type"] != "admin_approval":
+        sys.exit("This thread waits for the customer: use the confirm command.")
+    request_id = question["return_request_id"]
     request = db.get(ReturnRequest, request_id)
     assert request is not None, "the graph stored this id, so the row exists"
     order = db.get(Order, request.order_id)
@@ -107,6 +121,24 @@ def run_resume(
     print("Agent:", result["messages"][-1].content)
 
 
+def run_confirm(
+    db: Session, graph: RefundGraph, config: RunnableConfig, args: argparse.Namespace
+) -> None:
+    """The customer answers the cancel question, then the graph continues."""
+    question = pending_question(graph, config)
+    if question["type"] != "customer_confirmation":
+        sys.exit("This thread waits for an admin: use the resume command.")
+
+    order = db.get(Order, question["order_id"])
+    assert order is not None and order.user_id is not None
+    owner = db.get(User, order.user_id)
+    assert owner is not None
+
+    ctx = make_context(db, owner, args.thread)
+    result = graph.invoke(Command(resume={"confirmed": args.yes}), config, context=ctx)
+    print("Agent:", result["messages"][-1].content)
+
+
 def main() -> None:
     args = parse_args()
     setup_logging(get_settings().log_level)
@@ -115,8 +147,10 @@ def main() -> None:
         graph = build_graph(saver)
         if args.command == "start":
             run_start(db, graph, config, args)
-        else:
+        elif args.command == "resume":
             run_resume(db, graph, config, args)
+        else:
+            run_confirm(db, graph, config, args)
 
 
 if __name__ == "__main__":
