@@ -113,3 +113,19 @@ request can never pay twice.
 - Inspecting the condition of returned goods before refunding.
 - Expiring a return when the customer never sends the parcel.
 - Real Posti and payment provider APIs (both are mocked).
+
+## Implementation
+
+| # | Transition | Code | Triggered by |
+|---|---|---|---|
+| 1 | processing -> `cancelled` | `OrderService.cancel_order()` | the chat, after the customer confirms |
+| 2 | in_transit / ready_for_pickup -> `cancellation_requested` | `OrderService.cancel_order()` | the chat, after the customer confirms |
+| 3 | cancellation_requested -> `cancelled` | `OrderService.confirm_parcel_returned()` | `scripts/warehouse.py parcel-back` |
+| 4 | cancellation_requested -> `delivered` | not implemented yet (needs Posti tracking) | - |
+| 5 | approved -> `awaiting_return` | `OrderService.create_return_label()` | the graph's `finalize` node |
+| 6 | awaiting_return -> `refunded`, delivered -> `returned` | `OrderService.receive_returned_parcel()` | `scripts/warehouse.py return-received` |
+
+Every refund goes through `OrderService._issue_refund()`, which returns the existing refund if
+there is one; the UNIQUE `refunds.order_id` is the last line of defence. The Posti client is a
+fake behind the `PostiClient` protocol (`app/integrations/posti.py`) and is called with the
+idempotency key `return-request-<id>`. Warehouse actions require an admin account.
