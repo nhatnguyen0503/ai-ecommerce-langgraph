@@ -26,6 +26,15 @@ ORDER_EVENT_TYPES = (
     "refund_issued",
 )
 
+RETURN_REQUEST_STATUSES = (
+    "pending",
+    "approved",
+    "rejected",
+    "auto_approved",
+    "awaiting_return",
+    "refunded",
+)
+
 
 class Order(Base):
     __tablename__ = "orders"
@@ -56,12 +65,15 @@ class Order(Base):
 
 class ReturnRequest(Base):
     __tablename__ = "return_requests"
+    __table_args__ = (
+        CheckConstraint(f"status IN {RETURN_REQUEST_STATUSES}", name="ck_return_requests_status"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), index=True)
     reason: Mapped[str]
     amount_eur: Mapped[Decimal] = mapped_column(Numeric(10, 2))
-    # pending | approved | rejected | auto_approved
+    # see RETURN_REQUEST_STATUSES; awaiting_return = label created, refunded = parcel received.
     status: Mapped[str] = mapped_column(server_default="pending")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -72,6 +84,7 @@ class ReturnRequest(Base):
     thread_id: Mapped[str | None] = mapped_column(index=True)
     decided_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    return_tracking_code: Mapped[str | None]
 
 
 class User(Base):
