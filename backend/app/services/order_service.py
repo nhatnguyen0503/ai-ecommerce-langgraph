@@ -54,6 +54,15 @@ class ReturnLabelNotAllowedError(Exception):
         self.status = status
 
 
+class ReturnNotAwaitedError(Exception):
+    """Only a return with a Posti label (awaiting_return) can be received."""
+
+    def __init__(self, request_id: int, status: str | None) -> None:
+        super().__init__(f"Return request {request_id} cannot be received in status {status}")
+        self.request_id = request_id
+        self.status = status
+
+
 @dataclass(frozen=True)
 class Address:
     street: str
@@ -257,6 +266,32 @@ class OrderService:
         self.repo.commit()  # code, status and event are saved together
         logger.info("Return label created: request=%s order=%s", request.id, request.order_id)
         return label.tracking_code
+
+    def receive_returned_parcel(self, request_id: int, staff: User) -> Refund:
+        """Warehouse staff: the returned parcel arrived, so refund and close the return."""
+        request = self.repo.get_return_request(request_id)
+        if request is None:
+            raise ReturnNotAwaitedError(request_id, None)
+
+        order = self.get_order(request.order_id)
+        if request.status == "refunded":
+            refund = self.repo.get_refund_for_order(order.id)
+            assert refund is not None, "a refunded return always has a refund row"
+            return refund  # idempotent: scanning the parcel twice pays once
+
+        if request.status != "awaiting_return":
+            raise ReturnNotAwaitedError(request.id, request.status)
+
+        request.status = "refunded"
+        order.status = "returned"
+        refund = self._issue_refund(order, "return", staff.id)
+        self._add_status_event(
+            order, "return_received", staff.id, {"return_request_id": request.id}
+        )
+
+        self.repo.commit()  # both statuses, the refund and the events are saved together
+        logger.info("Return received: request=%s order=%s", request.id, order.id)
+        return refund
 
     def _issue_refund(self, order: Order, reason: str, actor_id: int | None) -> Refund:
         """Refund the full order total once. Does not commit: the caller commits."""
