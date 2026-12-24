@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from app.agent.business import check_return_eligibility
 from app.clock import utc_now_naive
+from app.integrations.posti import FakePostiClient, PostiClient
 from app.models import Order, OrderEvent, Refund, ReturnRequest, User
 from app.repositories.order_repository import OrderRepository
 
@@ -17,6 +18,9 @@ ALREADY_CANCELLING_STATUSES = {"cancellation_requested", "cancelled"}
 
 # The parcel can still be redirected only before it reaches the Posti pickup point.
 ADDRESS_CHANGEABLE_STATUSES = {"processing", "in_transit"}
+
+# Only an approved return gets a Posti return label.
+LABEL_ALLOWED_STATUSES = {"approved", "auto_approved"}
 
 
 class AddressChangeNotAllowedError(Exception):
@@ -41,6 +45,15 @@ class ReturnRequestNotPendingError(Exception):
     """The request was already decided (or does not exist)."""
 
 
+class ReturnLabelNotAllowedError(Exception):
+    """The return is not approved (pending, rejected or unknown), so no label."""
+
+    def __init__(self, request_id: int, status: str | None) -> None:
+        super().__init__(f"Return request {request_id} cannot get a label in status {status}")
+        self.request_id = request_id
+        self.status = status
+
+
 @dataclass(frozen=True)
 class Address:
     street: str
@@ -58,9 +71,12 @@ class OrderNotFoundError(Exception):
 
 
 class OrderService:
-    def __init__(self, repo: OrderRepository, window_days: int) -> None:
+    def __init__(
+        self, repo: OrderRepository, window_days: int, posti: PostiClient | None = None
+    ) -> None:
         self.repo = repo
         self.window_days = window_days
+        self.posti = posti or FakePostiClient()
 
     def list_orders(self) -> list[Order]:
         """List all orders"""
@@ -212,6 +228,35 @@ class OrderService:
         self.repo.commit()
         logger.info("Parcel returned: order=%s refund_id=%s", order.id, refund.id)
         return refund
+
+    def create_return_label(self, request_id: int) -> str:
+        """Create the Posti return label once. Returns the tracking code."""
+        request = self.repo.get_return_request(request_id)
+        if request is None:
+            raise ReturnLabelNotAllowedError(request_id, None)
+
+        if request.return_tracking_code:
+            return request.return_tracking_code  # layer 1: already done, Posti not called
+
+        if request.status not in LABEL_ALLOWED_STATUSES:
+            raise ReturnLabelNotAllowedError(request.id, request.status)
+
+        # Layer 2: the same key always gives the same label, even if we retry after a crash.
+        label = self.posti.create_return_label(request.order_id, f"return-request-{request.id}")
+
+        request.return_tracking_code = label.tracking_code
+        request.status = "awaiting_return"
+        self.repo.add_event(
+            OrderEvent(
+                order_id=request.order_id,
+                event_type="return_label_created",
+                actor_user_id=None,  # the system, after an approval
+                details={"return_request_id": request.id, "tracking_code": label.tracking_code},
+            )
+        )
+        self.repo.commit()  # code, status and event are saved together
+        logger.info("Return label created: request=%s order=%s", request.id, request.order_id)
+        return label.tracking_code
 
     def _issue_refund(self, order: Order, reason: str, actor_id: int | None) -> Refund:
         """Refund the full order total once. Does not commit: the caller commits."""

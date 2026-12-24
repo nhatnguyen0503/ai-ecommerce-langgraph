@@ -32,6 +32,9 @@ class OrderRepository:
     def add_return_request(self, request: ReturnRequest) -> None:
         self.session.add(request)
 
+    def get_return_request(self, request_id: int) -> ReturnRequest | None:
+        return self.session.get(ReturnRequest, request_id)
+
     def decide_if_pending(
         self, request_id: int, status: str, admin_id: int, decided_at: datetime
     ) -> bool:

@@ -168,6 +168,8 @@ def finalize(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
     assert status is not None
     amount = state["order"]["total_amount"]
     update: dict = {}
+
+    request_id = state.get("return_request_id")
     if status == "auto_approved":
         # No row yet on this path (the pending path wrote it in escalate_for_approval,
         # and the admin API already stored the decision before resuming).
@@ -178,7 +180,13 @@ def finalize(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
             thread_id=ctx.thread_id,
             status="auto_approved",
         )
-        update["return_request_id"] = request.id
+        request_id = request.id
+        update["return_request_id"] = request_id
+
+    if status in ("auto_approved", "approved"):
+        assert request_id is not None, "an approved return always has a request row"
+        update["return_tracking_code"] = ctx.service.create_return_label(request_id)
+
     logger.info("refund finished order=%s status=%s", order_id, status)
     update["outcome_note"] = f"Refund of {amount:.2f} EUR was {status.replace('_', ' ')}."
     return update
@@ -222,5 +230,10 @@ def respond(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
         )
     elif state.get("outcome_note"):
         facts.append(f"outcome={state['outcome_note']}")
+    if state.get("return_tracking_code"):
+        facts.append(
+            f"Return code {state['return_tracking_code']}: drop the parcel at any Posti point; "
+            "the refund is paid when it arrives at the warehouse."
+        )
     reply = runtime.context.llm.write_reply(state["messages"], "\n".join(facts))
     return {"messages": [AIMessage(content=reply)]}

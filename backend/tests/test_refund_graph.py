@@ -182,7 +182,8 @@ def test_small_refund_is_auto_approved(db, owner):
     assert snap.values["approval_status"] == "auto_approved"
     assert "50.00" in snap.values["outcome_note"]
     request = db.get(ReturnRequest, snap.values["return_request_id"])
-    assert request.status == "auto_approved"
+    assert request.status == "awaiting_return"
+    assert snap.values["return_tracking_code"].startswith("JJFIRET")
 
 
 def test_llm_never_sees_the_customers_name_or_email(db, owner):
@@ -250,7 +251,8 @@ def test_admin_approval_resumes_and_replies(db, owner, admin_user):
     assert isinstance(result["messages"][-1], AIMessage)
     assert len(llm.facts) == 1  # respond ran exactly once
     assert return_requests(db) == 1  # no duplicate row on resume
-    assert db.get(ReturnRequest, request_id).status == "approved"
+    assert db.get(ReturnRequest, request_id).status == "awaiting_return"
+    assert result["return_tracking_code"].startswith("JJFIRET")
 
 
 def test_admin_rejection_resumes_and_replies(db, owner, admin_user):
@@ -271,6 +273,7 @@ def test_admin_rejection_resumes_and_replies(db, owner, admin_user):
     assert len(llm.facts) == 1  # respond ran exactly once
     assert return_requests(db) == 1  # no duplicate row on resume
     assert db.get(ReturnRequest, request_id).status == "rejected"
+    assert "return_tracking_code" not in result  # no label for a rejected return
 
 
 def test_resume_works_with_a_new_graph_on_the_same_checkpointer(db, owner, admin_user):

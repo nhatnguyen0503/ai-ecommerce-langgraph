@@ -29,3 +29,4 @@ class AgentState(TypedDict, total=False):
     outcome_note: str | None
     cancel_confirmed: bool | None
     cancel_result: str | None
+    return_tracking_code: str | None
