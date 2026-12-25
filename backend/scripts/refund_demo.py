@@ -142,9 +142,15 @@ def run_confirm(
 
 def main() -> None:
     args = parse_args()
-    setup_logging(get_settings().log_level)
-    configure_tracing(get_settings())
-    config: RunnableConfig = {"configurable": {"thread_id": args.thread}}
+    settings = get_settings()
+    setup_logging(settings.log_level)
+    configure_tracing(settings)
+    config: RunnableConfig = {
+        "configurable": {"thread_id": args.thread},
+        "run_name": "support-graph",
+        "tags": ["demo", args.command, settings.app_env],
+        "metadata": {"thread_id": args.thread},
+    }
     with SessionLocal() as db, open_checkpointer() as saver:
         graph = build_graph(saver)
         if args.command == "start":
