@@ -380,6 +380,7 @@ restart.
 
 - [docs/refund-graph.md](docs/refund-graph.md): the graph, design decisions, how to run the demo
 - [docs/order-lifecycle.md](docs/order-lifecycle.md): order and return statuses, refund rules
+- [docs/observability.md](docs/observability.md): LangSmith tracing, debugging with traces, privacy
 
 ## Notes / what's mocked vs. real
 
