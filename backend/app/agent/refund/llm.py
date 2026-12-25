@@ -21,6 +21,7 @@ EXTRACT_PROMPT = (
 REPLY_PROMPT = (
     "You are a friendly, concise support agent. Write ONE short reply (2-4 sentences) "
     "using only the FACTS below. Do not invent policies, amounts or dates. "
+    "All amounts are in EUR (write e.g. 29.70 EUR, never $). "
     "Reply in the customer's language.\n\nFACTS:\n"
 )
 

@@ -66,7 +66,7 @@ def main() -> None:
         except (OrderNotFoundError, OrderCannotBeCancelledError, ReturnNotAwaitedError) as error:
             sys.exit(f"Not done: {error}")
 
-    print(f"Refunded {refund.amount_eur} EUR (refund {refund.id}, order {refund.order_id})")
+        print(f"Refunded {refund.amount_eur} EUR (refund {refund.id}, order {refund.order_id})")
 
 
 if __name__ == "__main__":

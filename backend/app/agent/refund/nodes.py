@@ -212,8 +212,8 @@ def respond(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
                 facts.append("The order was cancelled and the full amount refunded.")
             elif result == "cancellation_requested":
                 facts.append(
-                    "Posti was asked to stop the parcel; the refund is paid when it is back "
-                    "at the warehouse."
+                    "The cancellation is accepted. Posti was asked to stop the parcel; "
+                    "the refund is paid when it is back at the warehouse."
                 )
             elif state.get("cancel_confirmed") is False:
                 facts.append("The customer chose to keep the order; nothing was changed.")
