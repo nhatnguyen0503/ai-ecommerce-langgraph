@@ -7,14 +7,21 @@ from app.agent.refund.context import Intent
 from app.config import get_settings
 
 EXTRACT_PROMPT = (
-    "You read a customer-support chat for a Finnish web shop and extract the latest request. "
-    "Order codes look like FI-10234. Set wants_return=true only if the customer clearly wants "
-    "to return an item or get a refund."
+    "You read a customer-support chat for a Finnish web shop and classify the latest request.\n"
+    "Order codes look like FI-10234.\n"
+    "kind is exactly one of:\n"
+    "- order_status: where the order is, when it arrives\n"
+    "- return: send an item back or get a refund after delivery\n"
+    "- cancel: cancel an order that has not arrived yet\n"
+    "- product_question: sizes, stock, product details\n"
+    "- other: greetings, thanks, anything unclear\n"
+    "If unsure, use other."
 )
 
 REPLY_PROMPT = (
     "You are a friendly, concise support agent. Write ONE short reply (2-4 sentences) "
     "using only the FACTS below. Do not invent policies, amounts or dates. "
+    "All amounts are in EUR (write e.g. 29.70 EUR, never $). "
     "Reply in the customer's language.\n\nFACTS:\n"
 )
 

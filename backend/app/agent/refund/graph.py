@@ -24,6 +24,8 @@ def build_graph(
     graph.add_node("wait_for_decision", nodes.wait_for_decision)
     graph.add_node("finalize", nodes.finalize)
     graph.add_node("respond", nodes.respond)
+    graph.add_node("confirm_cancel", nodes.confirm_cancel)
+    graph.add_node("apply_cancellation", nodes.apply_cancellation)
 
     graph.add_edge(START, "extract_intent")
     graph.add_conditional_edges("extract_intent", nodes.route_after_extract)
@@ -32,6 +34,8 @@ def build_graph(
     graph.add_conditional_edges("approval_gate", nodes.route_after_approval_gate)
     graph.add_edge("escalate_for_approval", "wait_for_decision")
     graph.add_edge("wait_for_decision", "finalize")
+    graph.add_edge("confirm_cancel", "apply_cancellation")
+    graph.add_edge("apply_cancellation", "respond")
     graph.add_edge("finalize", "respond")
     graph.add_edge("respond", END)
 

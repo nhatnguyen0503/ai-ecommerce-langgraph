@@ -371,10 +371,15 @@ pickup point yet (try `FI-10239` as Aino; `FI-10240` is already at the pickup po
 any change, the chat asks you to confirm with `y`/`n`; every change is recorded in the
 `order_events` table.
 
-### 6. Refund graph (LangGraph, human-in-the-loop)
+### 6. Support graph (LangGraph, human-in-the-loop)
 
-Refunds over 100 EUR pause the graph until an admin decides; the state survives a restart.
-See [docs/refund-graph.md](docs/refund-graph.md) for the design and how to run the demo.
+The agent routes each message by intent. Refunds over 100 EUR pause the graph until an admin
+decides; cancellations pause until the customer confirms. Approved returns get a Posti return
+code, and money moves only when the parcel reaches the warehouse. The state survives a
+restart.
+
+- [docs/refund-graph.md](docs/refund-graph.md): the graph, design decisions, how to run the demo
+- [docs/order-lifecycle.md](docs/order-lifecycle.md): order and return statuses, refund rules
 
 ## Notes / what's mocked vs. real
 
