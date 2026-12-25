@@ -19,6 +19,12 @@ class Settings(BaseSettings):
     groq_api_key: SecretStr = SecretStr("")
     groq_model: str = "openai/gpt-oss-20b"
 
+    # Tracing (LangSmith). Off unless enabled AND a key is set; tests force it off.
+    langsmith_tracing: bool = False
+    langsmith_endpoint: str = "https://eu.api.smith.langchain.com"
+    langsmith_api_key: SecretStr = SecretStr("")
+    langsmith_project: str = "ecommerce-dev"
+
     # Business rules
     return_window_days: int = 14
     auto_approve_refund_ceiling_eur: float = 100.0

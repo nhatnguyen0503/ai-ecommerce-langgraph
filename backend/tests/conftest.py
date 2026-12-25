@@ -3,6 +3,9 @@ import os
 # Tests must not depend on the developer's .env; set a fixed dummy secret first.
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-" + "x" * 32)
 
+# Tests must never send traces, even if the developer's .env turns tracing on.
+os.environ["LANGSMITH_TRACING"] = "false"
+
 from datetime import datetime, timedelta
 
 import pytest

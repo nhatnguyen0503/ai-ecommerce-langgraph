@@ -12,6 +12,7 @@ from app.logging_config import setup_logging
 from app.request_context import request_id_var, resolve_request_id
 from app.routers import auth, orders
 from app.seed import seed
+from app.tracing import configure_tracing
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +21,7 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     settings = get_settings()
     setup_logging(settings.log_level)
+    configure_tracing(settings)
     logger.info("Starting app (env=%s)", settings.app_env)
     with SessionLocal() as db:
         seed(db)

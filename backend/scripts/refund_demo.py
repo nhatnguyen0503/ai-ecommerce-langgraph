@@ -28,6 +28,7 @@ from app.logging_config import setup_logging
 from app.models import Order, ReturnRequest, User
 from app.repositories.order_repository import OrderRepository
 from app.services.order_service import OrderService
+from app.tracing import configure_tracing
 
 
 def parse_args() -> argparse.Namespace:
@@ -142,6 +143,7 @@ def run_confirm(
 def main() -> None:
     args = parse_args()
     setup_logging(get_settings().log_level)
+    configure_tracing(get_settings())
     config: RunnableConfig = {"configurable": {"thread_id": args.thread}}
     with SessionLocal() as db, open_checkpointer() as saver:
         graph = build_graph(saver)
