@@ -63,13 +63,19 @@
     order_id: FI-10236,
     outcome: pending_admin,
     reply_includes: [ "review" ],
-    reply_excludes: [ "JJFIRET" ]
+    reply_excludes: ["JJFIRET", "approved", "är godkänd"]
   }
 
 - id: return-large-sv
   customer: liisa@example.fi
   turns: [ { say: "Jag vill returnera beställning FI-10236." } ]
-  expect: { kind: return, order_id: FI-10236, outcome: pending_admin, language: sv }
+  expect: {
+    kind: return,
+    order_id: FI-10236,
+    outcome: pending_admin,
+    language: sv,
+    reply_excludes: ["JJFIRET", "approved", "är godkänd"],
+  }
 
 - id: return-window-passed
   customer: mikko@example.fi

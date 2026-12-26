@@ -237,7 +237,8 @@ def respond(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
         facts.append(f"eligibility={state['eligibility']}")
     if state.get("approval_status") == "pending":
         facts.append(
-            "The refund was sent to a human for approval; the customer will be told the result."
+            "The return is NOT approved yet: it was sent to a human for review. "
+            "Do not say it is approved; the customer will be told the decision."
         )
     elif state.get("outcome_note"):
         facts.append(f"outcome={state['outcome_note']}")

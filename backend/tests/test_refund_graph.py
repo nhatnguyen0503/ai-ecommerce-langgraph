@@ -213,7 +213,7 @@ def test_large_refund_pauses_for_an_admin(db, owner):
     request = db.get(ReturnRequest, snap.values["return_request_id"])
     assert request.status == "pending"
     assert request.thread_id == "t-1"
-    assert "human for approval" in llm.facts[0]
+    assert "NOT approved yet" in llm.facts[0]
 
 
 # --- resuming after the admin decides ---
