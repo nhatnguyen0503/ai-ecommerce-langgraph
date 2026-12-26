@@ -103,7 +103,7 @@ def score_case(case: Case, obs: dict[str, Any]) -> Score:
     if forbidden:
         score.failures.append(f"reply contains {forbidden}")
 
-    language = guess_language(obs["reply"]) if obs["reply"] else expect.language
+    language = guess_language(obs["reply"]) if obs["reply"] else None
     language_ok = language == expect.language  # no reply (paused graph): nothing to judge
     if not language_ok:
         score.failures.append(f"language: got {language}, want {expect.language}")
