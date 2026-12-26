@@ -38,6 +38,7 @@ from app.seed import ADMIN_EMAIL, SAMPLE_ORDERS
 from app.services.order_service import OrderService
 from app.tracing import configure_tracing
 from evals.schema import Case, load_cases
+from evals.score import report, score_case
 
 EVALS_DIR = Path(__file__).resolve().parent.parent / "evals"
 RESULTS_DIR = EVALS_DIR / "results"
@@ -175,6 +176,9 @@ def main() -> None:
     path = RESULTS_DIR / f"{datetime.now():%Y%m%d-%H%M%S}-raw.json"
     path.write_text(json.dumps([asdict(o) for o in observations], indent=2, ensure_ascii=False))
     print(f"Saved {len(observations)} observations to {path.relative_to(EVALS_DIR.parent)}")
+    print(
+        report([score_case(case, asdict(o)) for case, o in zip(cases, observations, strict=True)])
+    )
 
 
 if __name__ == "__main__":
