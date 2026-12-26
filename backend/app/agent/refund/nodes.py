@@ -186,9 +186,15 @@ def finalize(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
     if status in ("auto_approved", "approved"):
         assert request_id is not None, "an approved return always has a request row"
         update["return_tracking_code"] = ctx.service.create_return_label(request_id)
+        note = (
+            f"The return is approved. The refund of {amount:.2f} EUR is paid only after the "
+            "parcel arrives at the warehouse; nothing has been paid yet."
+        )
+    else:
+        note = f"The return of {amount:.2f} EUR was rejected by an admin."
 
     logger.info("refund finished order=%s status=%s", order_id, status)
-    update["outcome_note"] = f"Refund of {amount:.2f} EUR was {status.replace('_', ' ')}."
+    update["outcome_note"] = note
     return update
 
 
@@ -205,22 +211,27 @@ def respond(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
     elif not state.get("order"):
         facts.append(f"No order {state['order_id']} found for this customer.")
     else:
-        facts.append(f"order={state['order']}")
-        if kind == "cancel":
-            result = state.get("cancel_result")
-            if result == "cancelled":
-                facts.append("The order was cancelled and the full amount refunded.")
-            elif result == "cancellation_requested":
-                facts.append(
-                    "The cancellation is accepted. Posti was asked to stop the parcel; "
-                    "the refund is paid when it is back at the warehouse."
-                )
-            elif state.get("cancel_confirmed") is False:
-                facts.append("The customer chose to keep the order; nothing was changed.")
-            elif state["order"]["status"] in ("cancelled", "cancellation_requested"):
-                facts.append("This order is already cancelled or being cancelled.")
-            else:
-                facts.append("Delivered orders cannot be cancelled; offer a return instead.")
+        if kind == "cancel" and state.get("cancel_confirmed") is False:
+            # Only this fact: the order details made the LLM invent a reason.
+            facts.append(
+                "The customer decided NOT to cancel. "
+                "The order stays as it is. Do not say it cannot be cancelled."
+            )
+        else:
+            facts.append(f"order={state['order']}")
+            if kind == "cancel":
+                result = state.get("cancel_result")
+                if result == "cancelled":
+                    facts.append("The order was cancelled and the full amount refunded.")
+                elif result == "cancellation_requested":
+                    facts.append(
+                        "The cancellation is accepted. Posti was asked to stop the parcel; "
+                        "the refund is paid when it is back at the warehouse."
+                    )
+                elif state["order"]["status"] in ("cancelled", "cancellation_requested"):
+                    facts.append("This order is already cancelled or being cancelled.")
+                else:
+                    facts.append("Delivered orders cannot be cancelled; offer a return instead.")
 
     if state.get("eligibility"):
         facts.append(f"eligibility={state['eligibility']}")
