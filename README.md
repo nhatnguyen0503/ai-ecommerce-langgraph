@@ -381,6 +381,7 @@ restart.
 - [docs/refund-graph.md](docs/refund-graph.md): the graph, design decisions, how to run the demo
 - [docs/order-lifecycle.md](docs/order-lifecycle.md): order and return statuses, refund rules
 - [docs/observability.md](docs/observability.md): LangSmith tracing, debugging with traces, privacy
+- [docs/evaluation.md](docs/evaluation.md): 20 evaluation cases with the real LLM, scores before and after fixes
 
 ## Notes / what's mocked vs. real
 

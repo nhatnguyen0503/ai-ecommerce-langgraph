@@ -7,6 +7,7 @@ backend/*.sqlite
 backend/.idea/
 backend/*.sqlite-*
 backend/.env.docker
+backend/evals/results/
 node_modules/
 frontend/dist/
 frontend/.env

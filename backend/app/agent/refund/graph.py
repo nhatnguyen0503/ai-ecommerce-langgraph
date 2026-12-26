@@ -21,6 +21,7 @@ def build_graph(
     graph.add_node("check_eligibility", nodes.check_eligibility)
     graph.add_node("approval_gate", nodes.approval_gate)
     graph.add_node("escalate_for_approval", nodes.escalate_for_approval)
+    graph.add_node("acknowledge", nodes.respond)  # tells the customer before the pause
     graph.add_node("wait_for_decision", nodes.wait_for_decision)
     graph.add_node("finalize", nodes.finalize)
     graph.add_node("respond", nodes.respond)
@@ -32,11 +33,11 @@ def build_graph(
     graph.add_conditional_edges("lookup_order", nodes.route_after_lookup)
     graph.add_conditional_edges("check_eligibility", nodes.route_after_eligibility)
     graph.add_conditional_edges("approval_gate", nodes.route_after_approval_gate)
-    graph.add_edge("escalate_for_approval", "wait_for_decision")
+    graph.add_edge("escalate_for_approval", "acknowledge")
+    graph.add_edge("acknowledge", "wait_for_decision")
     graph.add_edge("wait_for_decision", "finalize")
     graph.add_edge("confirm_cancel", "apply_cancellation")
     graph.add_edge("apply_cancellation", "respond")
     graph.add_edge("finalize", "respond")
     graph.add_edge("respond", END)
-
     return graph.compile(checkpointer=checkpointer)

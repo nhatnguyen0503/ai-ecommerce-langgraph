@@ -213,7 +213,7 @@ def test_large_refund_pauses_for_an_admin(db, owner):
     request = db.get(ReturnRequest, snap.values["return_request_id"])
     assert request.status == "pending"
     assert request.thread_id == "t-1"
-    assert llm.facts == []
+    assert "NOT approved yet" in llm.facts[0]
 
 
 # --- resuming after the admin decides ---
@@ -249,7 +249,7 @@ def test_admin_approval_resumes_and_replies(db, owner, admin_user):
     assert result["approval_status"] == "approved"
     assert "approved" in result["outcome_note"]
     assert isinstance(result["messages"][-1], AIMessage)
-    assert len(llm.facts) == 1  # respond ran exactly once
+    assert len(llm.facts) == 2  # acknowledge before the pause + respond after.
     assert return_requests(db) == 1  # no duplicate row on resume
     assert db.get(ReturnRequest, request_id).status == "awaiting_return"
     assert result["return_tracking_code"].startswith("JJFIRET")
@@ -270,7 +270,7 @@ def test_admin_rejection_resumes_and_replies(db, owner, admin_user):
     assert result["approval_status"] == "rejected"
     assert "rejected" in result["outcome_note"]
     assert isinstance(result["messages"][-1], AIMessage)
-    assert len(llm.facts) == 1  # respond ran exactly once
+    assert len(llm.facts) == 2  # acknowledge before the pause + respond after.
     assert return_requests(db) == 1  # no duplicate row on resume
     assert db.get(ReturnRequest, request_id).status == "rejected"
     assert "return_tracking_code" not in result  # no label for a rejected return
@@ -383,7 +383,8 @@ def test_customer_can_keep_the_order(db, owner):
     assert result["cancel_result"] is None
     assert db.get(Order, "FI-30001").status == "processing"
     assert refunds(db) == 0
-    assert "keep the order" in llm.facts[0]
+    assert "NOT to cancel" in llm.facts[0]
+    assert "order=" not in llm.facts[0]  # no order details that invite an excuse
 
 
 def test_delivered_order_is_not_asked_to_cancel(db, owner):
