@@ -33,7 +33,8 @@ flowchart TD
     check_eligibility -->|not delivered / window passed| respond
     approval_gate -->|"<= 100 EUR"| finalize
     approval_gate -->|"> 100 EUR"| escalate_for_approval
-    escalate_for_approval --> wait_for_decision
+    escalate_for_approval --> acknowledge
+    acknowledge --> wait_for_decision
     wait_for_decision -.->|"pause: interrupt()"| ADMIN[[admin decides]]
     ADMIN -.->|"Command(resume=...)"| wait_for_decision
     wait_for_decision --> finalize
@@ -52,6 +53,7 @@ flowchart TD
 | `check_eligibility` | 14-day return window, counted from the delivery date. |
 | `approval_gate` | Decides only: `auto_approved` (<= ceiling) or `pending`. No side effects. |
 | `escalate_for_approval` | Writes a `pending` row to `return_requests` (with the `thread_id`). |
+| `acknowledge` | Same function as `respond`: tells the customer the return waits for a review, before the pause. |
 | `wait_for_decision` | `interrupt({type: "admin_approval", return_request_id, order_id, amount_eur})`. |
 | `finalize` | Writes the auto-approved request, then creates the Posti return label for any approved return. |
 | `confirm_cancel` | `interrupt({type: "customer_confirmation", action, order_id, status})`. No side effects. |
