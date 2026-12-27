@@ -14,7 +14,7 @@ from app.database import SessionLocal
 from app.errors import error_response, register_exception_handlers
 from app.logging_config import setup_logging
 from app.request_context import request_id_var, resolve_request_id
-from app.routers import auth, orders
+from app.routers import admin, auth, chat, orders
 from app.seed import seed
 from app.tracing import configure_tracing
 
@@ -53,8 +53,10 @@ app = FastAPI(
     lifespan=lifespan,
     **api_docs_urls(get_settings().app_env),
 )
-app.include_router(orders.router)
+app.include_router(admin.router)
 app.include_router(auth.router)
+app.include_router(chat.router)
+app.include_router(orders.router)
 register_exception_handlers(app)
 
 # Sent on every response; cheap browser-side protections for an API.

@@ -5,7 +5,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.request_context import request_id_var
 from app.services.auth_service import InvalidCredentialsError
-from app.services.order_service import OrderNotFoundError
+from app.services.chat_service import NotWaitingForCustomerError, ThreadNotFoundError
+from app.services.order_service import OrderNotFoundError, ReturnRequestNotPendingError
 
 
 def error_response(status_code: int, detail, headers: dict[str, str] | None = None) -> JSONResponse:
@@ -33,3 +34,15 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, exc: StarletteHTTPException):
         return error_response(exc.status_code, exc.detail, headers=getattr(exc, "headers", None))
+
+    @app.exception_handler(ThreadNotFoundError)
+    async def thread_not_found(request: Request, exc: ThreadNotFoundError):
+        return error_response(404, "Thread not found")
+
+    @app.exception_handler(NotWaitingForCustomerError)
+    async def not_waiting(request: Request, exc: NotWaitingForCustomerError):
+        return error_response(409, "This conversation is not waiting for your answer")
+
+    @app.exception_handler(ReturnRequestNotPendingError)
+    async def not_pending(request: Request, exc: ReturnRequestNotPendingError):
+        return error_response(409, "This return request was already decided")

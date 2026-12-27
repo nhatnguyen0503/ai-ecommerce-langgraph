@@ -54,3 +54,11 @@ class OrderRepository:
         """The refund already issued for this order, if any (an order is refunded at most once)."""
         stmt = select(Refund).where(Refund.order_id == order_id)
         return self.session.execute(stmt).scalar_one_or_none()
+
+    def list_return_requests(self, status: str) -> Sequence[ReturnRequest]:
+        stmt = (
+            select(ReturnRequest)
+            .where(ReturnRequest.status == status)
+            .order_by(ReturnRequest.created_at)
+        )
+        return self.session.execute(stmt).scalars().all()
