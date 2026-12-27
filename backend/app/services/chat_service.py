@@ -1,0 +1,136 @@
+"""Chat with the support graph over HTTP: thread ownership, turns and admin decisions."""
+
+import logging
+import uuid
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.runnables import RunnableConfig
+from langgraph.types import Command
+
+from app.agent.refund.context import GraphContext
+from app.agent.refund.runtime import AgentRuntime
+from app.config import get_settings
+from app.models import ChatThread, User
+from app.repositories.chat_repository import ChatRepository
+from app.services.order_service import OrderService
+
+logger = logging.getLogger(__name__)
+
+WaitingFor = Literal["customer_confirmation", "admin_approval"]
+
+
+class ThreadNotFoundError(Exception):
+    """No such thread for this customer (someone else's thread looks the same: 404)."""
+
+
+class NotWaitingForCustomerError(Exception):
+    """The thread is not waiting for the customer's yes/no (409)."""
+
+
+@dataclass(frozen=True)
+class ChatTurn:
+    """What one call returns: the new reply, and who the graph waits for, if anyone."""
+
+    thread_id: str
+    reply: str | None
+    waiting_for: WaitingFor | None = None
+    question: dict[str, Any] | None = None
+
+
+class ChatService:
+    def __init__(
+        self, threads: ChatRepository, orders: OrderService, runtime: AgentRuntime
+    ) -> None:
+        self.threads = threads
+        self.orders = orders
+        self.runtime = runtime
+
+    # --- customer ---------------------------------------------------------------
+
+    def send(self, user: User, message: str, thread_id: str | None) -> ChatTurn:
+        """A customer message. Without a thread id the server starts a new thread."""
+        thread = self._own_thread(user, thread_id) if thread_id else self._new_thread(user)
+        return self._run({"messages": [HumanMessage(message)]}, thread.id, viewer=user)
+
+    def confirm(self, user: User, thread_id: str, confirmed: bool) -> ChatTurn:
+        """The customer's yes/no to the cancel question."""
+        thread = self._own_thread(user, thread_id)
+        question = self._pending_question(thread.id)
+        if question is None or question.get("type") != "customer_confirmation":
+            raise NotWaitingForCustomerError(thread.id)
+        return self._run(Command(resume={"confirmed": confirmed}), thread.id, viewer=user)
+
+    # --- admin --------------------------------------------------------------------
+
+    def decide_return(self, admin: User, request_id: int, approved: bool) -> ChatTurn | None:
+        """Store the decision first (atomic, once), then wake the customer's conversation."""
+        self.orders.decide_return_request(request_id, admin, approved)  # raises if not pending
+        request = self.orders.repo.get_return_request(request_id)
+        assert request is not None, "it was just decided"
+        if request.thread_id is None:
+            return None  # not opened from a chat: nothing to resume
+
+        question = self._pending_question(request.thread_id)
+        if question is None or question.get("type") != "admin_approval":
+            logger.warning("decision stored but thread not waiting: request=%s", request_id)
+            return None
+        order = self.orders.get_order(request.order_id)
+        owner = self.orders.repo.session.get(User, order.user_id)
+        assert owner is not None, "a chat return always has an owner"
+        return self._run(Command(resume={"approved": approved}), request.thread_id, viewer=owner)
+
+    # --- helpers ------------------------------------------------------------------
+
+    def _new_thread(self, user: User) -> ChatThread:
+        thread = ChatThread(id=str(uuid.uuid4()), user_id=user.id)
+        self.threads.add_thread(thread)
+        self.threads.commit()
+        logger.info("chat thread created: thread=%s user_id=%s", thread.id, user.id)
+        return thread
+
+    def _own_thread(self, user: User, thread_id: str) -> ChatThread:
+        thread = self.threads.get_thread(thread_id)
+        if thread is None or thread.user_id != user.id:
+            raise ThreadNotFoundError(thread_id)  # same error either way: no probing
+        return thread
+
+    def _config(self, thread_id: str) -> RunnableConfig:
+        return {
+            "configurable": {"thread_id": thread_id},
+            "run_name": "support-graph",
+            "tags": ["api"],
+            "metadata": {"thread_id": thread_id},
+        }
+
+    def _pending_question(self, thread_id: str) -> dict[str, Any] | None:
+        snap = self.runtime.graph.get_state(self._config(thread_id))
+        if not snap.next or not snap.interrupts:
+            return None
+        question: dict[str, Any] = snap.interrupts[0].value
+        return question
+
+    def _run(self, graph_input: Any, thread_id: str, viewer: User) -> ChatTurn:
+        """One turn of the graph; the reply is the newest AI message of THIS turn only."""
+        settings = get_settings()
+        context = GraphContext(
+            service=self.orders,
+            viewer=viewer,
+            llm=self.runtime.llm,
+            thread_id=thread_id,
+            refund_ceiling_eur=settings.auto_approve_refund_ceiling_eur,
+        )
+        config = self._config(thread_id)
+        before = len(self.runtime.graph.get_state(config).values.get("messages", []))
+        self.runtime.graph.invoke(graph_input, config, context=context)
+
+        messages = self.runtime.graph.get_state(config).values.get("messages", [])
+        new_replies = [m for m in messages[before:] if isinstance(m, AIMessage)]
+        question = self._pending_question(thread_id)
+        return ChatTurn(
+            thread_id=thread_id,
+            reply=str(new_replies[-1].content) if new_replies else None,
+            waiting_for=question.get("type") if question else None,
+            question=question,
+        )
