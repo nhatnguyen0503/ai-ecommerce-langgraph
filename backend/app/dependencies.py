@@ -4,6 +4,7 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
+from app.agent.refund.runtime import AgentRuntime
 from app.config import get_settings
 from app.database import get_db
 from app.models import User
@@ -36,6 +37,14 @@ def get_auth_service(repo: Annotated[UserRepository, Depends(get_user_repository
     """Dependency to provide an instance of AuthService."""
     return AuthService(repo)
 
+
+def get_agent_runtime(request: Request) -> AgentRuntime:
+    """The graph and LLM created at startup. Tests override this with fakes."""
+    runtime: AgentRuntime = request.app.state.agent
+    return runtime
+
+
+AgentRuntimeDep = Annotated[AgentRuntime, Depends(get_agent_runtime)]
 
 # Reads "Authorization: Bearer <token>"; if the header is missing it returns 401
 # by itself. tokenUrl tells Swagger's "Authorize" button where to log in.
