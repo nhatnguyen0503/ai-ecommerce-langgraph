@@ -46,31 +46,31 @@ flowchart TD
     respond --> END([end])
 ```
 
-| Node | What it does |
-|---|---|
-| `extract_intent` | LLM (structured output) reads the chat: which order, and which of 5 intents. Unsure means `other`. |
-| `lookup_order` | Loads the order **for this viewer**; another customer's order is treated as not found. |
-| `check_eligibility` | 14-day return window, counted from the delivery date. |
-| `approval_gate` | Decides only: `auto_approved` (<= ceiling) or `pending`. No side effects. |
-| `escalate_for_approval` | Writes a `pending` row to `return_requests` (with the `thread_id`). |
-| `acknowledge` | Same function as `respond`: tells the customer the return waits for a review, before the pause. |
-| `wait_for_decision` | `interrupt({type: "admin_approval", return_request_id, order_id, amount_eur})`. |
-| `finalize` | Writes the auto-approved request, then creates the Posti return label for any approved return. |
-| `confirm_cancel` | `interrupt({type: "customer_confirmation", action, order_id, status})`. No side effects. |
-| `apply_cancellation` | If the customer said yes, calls `cancel_order()`; the order may have moved on, which is handled. |
-| `respond` | LLM writes the reply from a short list of safe facts. |
+| Node                    | What it does                                                                                       |
+|-------------------------|----------------------------------------------------------------------------------------------------|
+| `extract_intent`        | LLM (structured output) reads the chat: which order, and which of 5 intents. Unsure means `other`. |
+| `lookup_order`          | Loads the order **for this viewer**; another customer's order is treated as not found.             |
+| `check_eligibility`     | 14-day return window, counted from the delivery date.                                              |
+| `approval_gate`         | Decides only: `auto_approved` (<= ceiling) or `pending`. No side effects.                          |
+| `escalate_for_approval` | Writes a `pending` row to `return_requests` (with the `thread_id`).                                |
+| `acknowledge`           | Same function as `respond`: tells the customer the return waits for a review, before the pause.    |
+| `wait_for_decision`     | `interrupt({type: "admin_approval", return_request_id, order_id, amount_eur})`.                    |
+| `finalize`              | Writes the auto-approved request, then creates the Posti return label for any approved return.     |
+| `confirm_cancel`        | `interrupt({type: "customer_confirmation", action, order_id, status})`. No side effects.           |
+| `apply_cancellation`    | If the customer said yes, calls `cancel_order()`; the order may have moved on, which is handled.   |
+| `respond`               | LLM writes the reply from a short list of safe facts.                                              |
 
 The interrupt payload carries a `type`, so the caller knows **who** must answer: an admin or
 the customer.
 
 ## State vs. context
 
-| | State (`AgentState`) | Context (`GraphContext`) |
-|---|---|---|
-| Contains | order id, order facts, eligibility, approval status, request id, messages | `OrderService`, the viewer, the LLM, thread id, refund ceiling |
-| Saved? | Yes, checkpointed after **every** node | **Never** |
-| Passed how | Built up by the nodes | `invoke(..., context=ctx)` on every run **and** every resume |
-| Rule | Small, and **no PII** (no name, email or address) | Live objects (DB session, API client) that cannot be serialized |
+|            | State (`AgentState`)                                                      | Context (`GraphContext`)                                        |
+|------------|---------------------------------------------------------------------------|-----------------------------------------------------------------|
+| Contains   | order id, order facts, eligibility, approval status, request id, messages | `OrderService`, the viewer, the LLM, thread id, refund ceiling  |
+| Saved?     | Yes, checkpointed after **every** node                                    | **Never**                                                       |
+| Passed how | Built up by the nodes                                                     | `invoke(..., context=ctx)` on every run **and** every resume    |
+| Rule       | Small, and **no PII** (no name, email or address)                         | Live objects (DB session, API client) that cannot be serialized |
 
 ## Human-in-the-loop flow
 
@@ -110,6 +110,35 @@ invoke(message)                          decide_return_request(id, admin, approv
   "confirmed" first and refused afterwards: the graph explains it straight away.
 - **Idempotent side effects.** Cancelling, creating the return label and refunding can each
   run twice (a retry, a double click, a re-run node) and still happen once.
+
+## HTTP API
+
+The graph is created once when the API starts (`lifespan`): one checkpointer connection and
+one LLM client, shared by every request through the `get_agent_runtime` dependency.
+
+| Method | Path                           | Who      | What                                                                 |
+|--------|--------------------------------|----------|----------------------------------------------------------------------|
+| `POST` | `/chat`                        | customer | Send a message. Without `thread_id`, the server starts a new thread. |
+| `POST` | `/chat/{thread_id}/confirm`    | customer | Answer yes/no to the cancel question.                                |
+| `GET`  | `/admin/returns`               | admin    | Return requests waiting for a decision.                              |
+| `POST` | `/admin/returns/{id}/decision` | admin    | Approve or reject, then resume the customer's conversation.          |
+
+Every chat call returns `reply` (the agent's new message, if any) and `waiting_for`:
+`customer_confirmation` (show yes/no buttons, the `question` has the order) or
+`admin_approval` (the return is under review).
+
+Security rules:
+
+- **A thread belongs to one customer.** The server creates thread ids (UUIDs) in
+  `chat_threads`; another customer's thread answers 404, exactly like a missing one.
+- **The admin comes from the JWT**, never from the request body; unknown fields are rejected
+  (422), and non-admins get 403.
+- **Decisions are stored first**, atomically and once (a second decision is 409), then the
+  graph resumes with the **order owner** as the viewer.
+- Messages are limited to 2000 characters.
+
+`ChatService` holds the logic; the routers only map requests and errors to HTTP.
+Tests: `tests/test_chat_api.py` (real graph, `InMemorySaver`, scripted LLM).
 
 ## Run it
 
@@ -174,8 +203,8 @@ and `test_checkpointer.py` (database URL conversion).
 
 ## Not done yet
 
-- HTTP endpoints for the chat, the admin decision and the warehouse (with auth: the thread
-  must belong to the logged-in customer, and the actor comes from the JWT).
+- HTTP endpoints for the warehouse actions (they are still a script).
+- Streaming replies to the browser (server-sent events) and the React chat for the new API.
 - Per-turn fields (eligibility, cancel result, ...) stay in the state for the next message
   in the same thread; they should be reset at the start of each turn.
 - A connection pool for the checkpointer in the API (the scripts use one connection).

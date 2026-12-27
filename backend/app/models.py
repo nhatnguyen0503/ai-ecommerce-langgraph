@@ -137,3 +137,20 @@ class Refund(Base):
         DateTime(timezone=True),
         server_default=func.CURRENT_TIMESTAMP(),
     )
+
+
+class ChatThread(Base):
+    """A conversation with the support graph. Its id is the LangGraph thread_id.
+
+    The server creates the id, and only the owner may use it: a customer who guesses
+    another thread id gets 404, never someone else's conversation.
+    """
+
+    __tablename__ = "chat_threads"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)  # uuid4 as text
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.CURRENT_TIMESTAMP(),
+    )

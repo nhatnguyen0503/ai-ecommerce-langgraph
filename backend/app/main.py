@@ -5,12 +5,16 @@ from typing import TypedDict
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.agent.refund.checkpointer import open_checkpointer
+from app.agent.refund.graph import build_graph
+from app.agent.refund.llm import GroqSupportLLM
+from app.agent.refund.runtime import AgentRuntime
 from app.config import get_settings
 from app.database import SessionLocal
 from app.errors import error_response, register_exception_handlers
 from app.logging_config import setup_logging
 from app.request_context import request_id_var, resolve_request_id
-from app.routers import auth, orders
+from app.routers import admin, auth, chat, orders
 from app.seed import seed
 from app.tracing import configure_tracing
 
@@ -25,7 +29,9 @@ async def lifespan(app: FastAPI):
     logger.info("Starting app (env=%s)", settings.app_env)
     with SessionLocal() as db:
         seed(db)
-    yield
+    with open_checkpointer() as saver:  # one connection for the app's lifetime
+        app.state.agent = AgentRuntime(graph=build_graph(saver), llm=GroqSupportLLM())
+        yield
     logger.info("Shutting down")
 
 
@@ -47,8 +53,10 @@ app = FastAPI(
     lifespan=lifespan,
     **api_docs_urls(get_settings().app_env),
 )
-app.include_router(orders.router)
+app.include_router(admin.router)
 app.include_router(auth.router)
+app.include_router(chat.router)
+app.include_router(orders.router)
 register_exception_handlers(app)
 
 # Sent on every response; cheap browser-side protections for an API.

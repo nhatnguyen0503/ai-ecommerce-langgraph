@@ -325,6 +325,9 @@ class OrderService:
             )
         )
 
+    def list_return_requests(self, status: str = "pending") -> list[ReturnRequest]:
+        return list(self.repo.list_return_requests(status))
+
 
 def _address_of(order: Order) -> Address | None:
     """The order's current address, or None for old orders without one."""

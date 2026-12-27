@@ -4,14 +4,17 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
+from app.agent.refund.runtime import AgentRuntime
 from app.config import get_settings
 from app.database import get_db
 from app.models import User
 from app.rate_limit import RateLimiter
+from app.repositories.chat_repository import ChatRepository
 from app.repositories.order_repository import OrderRepository
 from app.repositories.user_repository import UserRepository
 from app.security import InvalidTokenError, decode_access_token
 from app.services.auth_service import AuthService
+from app.services.chat_service import ChatService
 from app.services.order_service import OrderService
 
 
@@ -37,6 +40,24 @@ def get_auth_service(repo: Annotated[UserRepository, Depends(get_user_repository
     return AuthService(repo)
 
 
+def get_agent_runtime(request: Request) -> AgentRuntime:
+    """The graph and LLM created at startup. Tests override this with fakes."""
+    runtime: AgentRuntime = request.app.state.agent
+    return runtime
+
+
+AgentRuntimeDep = Annotated[AgentRuntime, Depends(get_agent_runtime)]
+
+
+def get_chat_service(
+    db: Annotated[Session, Depends(get_db)],
+    orders: Annotated[OrderService, Depends(get_order_service)],
+    runtime: AgentRuntimeDep,
+) -> ChatService:
+    return ChatService(ChatRepository(db), orders, runtime)
+
+
+ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]
 # Reads "Authorization: Bearer <token>"; if the header is missing it returns 401
 # by itself. tokenUrl tells Swagger's "Authorize" button where to log in.
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
