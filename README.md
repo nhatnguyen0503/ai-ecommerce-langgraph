@@ -376,7 +376,8 @@ any change, the chat asks you to confirm with `y`/`n`; every change is recorded 
 The agent routes each message by intent. Refunds over 100 EUR pause the graph until an admin
 decides; cancellations pause until the customer confirms. Approved returns get a Posti return
 code, and money moves only when the parcel reaches the warehouse. The state survives a
-restart.
+restart. The graph is served over HTTP (`POST /chat`, `/chat/{thread_id}/confirm`, and admin
+`/admin/returns`), with each conversation bound to the logged-in customer.
 
 - [docs/refund-graph.md](docs/refund-graph.md): the graph, design decisions, how to run the demo
 - [docs/order-lifecycle.md](docs/order-lifecycle.md): order and return statuses, refund rules
