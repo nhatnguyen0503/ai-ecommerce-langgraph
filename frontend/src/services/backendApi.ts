@@ -13,6 +13,8 @@ import type {
   TokenResponse,
   CurrentUser,
   ChatTurn,
+  ReturnRequest,
+  ReturnDecision,
 } from "../types/api";
 
 const enc = encodeURIComponent;
@@ -43,7 +45,7 @@ const baseQuery: BaseQueryFn<
 export const backendApi = createApi({
   reducerPath: "backendApi",
   baseQuery,
-  tagTypes: ["Me"],
+  tagTypes: ["Me", "Returns"],
   endpoints: (build) => ({
     // --- auth ---
     login: build.mutation<TokenResponse, { email: string; password: string }>({
@@ -81,6 +83,22 @@ export const backendApi = createApi({
         body: { confirmed },
       }),
     }),
+    // --- admin ---
+    listReturns: build.query<ReturnRequest[], void>({
+      query: () => "/admin/returns",
+      providesTags: ["Returns"],
+    }),
+    decideReturn: build.mutation<
+      ReturnDecision,
+      { id: number; approved: boolean }
+    >({
+      query: ({ id, approved }) => ({
+        url: `/admin/returns/${id}/decision`,
+        method: "POST",
+        body: { approved },
+      }),
+      invalidatesTags: ["Returns"], // refetch the list after a decision
+    }),
   }),
 });
 
@@ -91,4 +109,6 @@ export const {
   useGetOrderQuery,
   useGetReturnEligibilityQuery,
   useConfirmChatMutation,
+  useListReturnsQuery,
+  useDecideReturnMutation,
 } = backendApi;

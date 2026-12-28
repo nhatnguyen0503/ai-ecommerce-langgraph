@@ -1,49 +1,40 @@
-import type { ApprovalDecision } from "../types/api";
+import { useState } from "react";
 import {
-  useDecideApprovalMutation,
-  useListPendingApprovalsQuery,
-  useListSentEmailsQuery,
-} from "../services/agentApi";
+  useDecideReturnMutation,
+  useListReturnsQuery,
+} from "../services/backendApi";
 import { queryErrorText } from "../services/queryError";
+import type { ReturnDecision } from "../types/api";
 import OrdersTable from "./OrdersTable";
 
-const POLL_MS = 5000;
-
-function formatDate(iso: string | null): string {
-  if (!iso) return "";
-  return new Date(iso).toLocaleString();
-}
+const POLL_MS = 10000; // new requests come from customers' chats
 
 export default function AdminDashboard() {
-  const { data: approvals = [], error: approvalsError } =
-    useListPendingApprovalsQuery(undefined, { pollingInterval: POLL_MS });
-  const { data: emails = [], error: emailsError } = useListSentEmailsQuery(
+  const { data: requests = [], error: listError } = useListReturnsQuery(
     undefined,
     {
       pollingInterval: POLL_MS,
     },
   );
   const [
-    decideApproval,
+    decideReturn,
     { isLoading: deciding, originalArgs, error: decideError },
-  ] = useDecideApprovalMutation();
+  ] = useDecideReturnMutation();
+  const [last, setLast] = useState<ReturnDecision | null>(null);
 
-  const busyId = deciding ? originalArgs?.approvalId : null;
+  const busyId = deciding ? originalArgs?.id : null;
   const error = queryErrorText(
-    approvalsError ?? emailsError ?? decideError,
+    listError ?? decideError,
     "Failed to load admin data.",
   );
 
-  async function handleDecision(id: string, decision: ApprovalDecision) {
+  async function decide(id: number, approved: boolean) {
     try {
-      await decideApproval({ approvalId: id, decision }).unwrap();
+      setLast(await decideReturn({ id, approved }).unwrap());
     } catch {
-      /* error is already exposed as decideError */
+      /* shown through decideError */
     }
   }
-
-  const pending = approvals.filter((a) => a.status === "pending");
-  const decided = approvals.filter((a) => a.status !== "pending").slice(0, 10);
 
   return (
     <div>
@@ -59,45 +50,42 @@ export default function AdminDashboard() {
 
       <div className="card">
         <h2 className="section-title" style={{ marginTop: 0 }}>
-          Refunds awaiting approval ({pending.length})
+          Returns awaiting approval ({requests.length})
         </h2>
-        {pending.length === 0 && (
+        {requests.length === 0 && (
           <div className="empty-state">Nothing waiting on you right now.</div>
         )}
         <div className="approval-list">
-          {pending.map((a) => (
+          {requests.map((r) => (
             <div
-              key={a.id}
+              key={r.id}
               className="approval-item card"
               style={{ padding: 12 }}
             >
               <div>
                 <div>
-                  <span className="amount">
-                    EUR {a.refund_amount.toFixed(2)}
-                  </span>{" "}
+                  <span className="amount">EUR {r.amount_eur}</span>{" "}
                   <span className="badge pending">pending</span>
                 </div>
                 <div className="approval-meta">
-                  Order {a.order_id} -- {a.customer_email}
+                  Request #{r.id}, order {r.order_id}
                 </div>
-                <div className="approval-meta">{a.reason}</div>
                 <div className="approval-meta">
-                  Requested {formatDate(a.created_at)}
+                  Requested {new Date(r.created_at).toLocaleString()}
                 </div>
               </div>
               <div className="decision-buttons">
                 <button
                   className="approve-btn"
-                  disabled={busyId === a.id}
-                  onClick={() => handleDecision(a.id, "approved")}
+                  disabled={busyId === r.id}
+                  onClick={() => decide(r.id, true)}
                 >
                   Approve
                 </button>
                 <button
                   className="reject-btn"
-                  disabled={busyId === a.id}
-                  onClick={() => handleDecision(a.id, "rejected")}
+                  disabled={busyId === r.id}
+                  onClick={() => decide(r.id, false)}
                 >
                   Reject
                 </button>
@@ -107,51 +95,19 @@ export default function AdminDashboard() {
         </div>
       </div>
 
-      {decided.length > 0 && (
-        <>
-          <h2 className="section-title">Recently decided</h2>
-          <div className="approval-list">
-            {decided.map((a) => (
-              <div
-                key={a.id}
-                className="approval-item card"
-                style={{ padding: 12 }}
-              >
-                <div>
-                  <div>
-                    <span className="amount">
-                      EUR {a.refund_amount.toFixed(2)}
-                    </span>{" "}
-                    <span className={`badge ${a.status}`}>{a.status}</span>
-                  </div>
-                  <div className="approval-meta">
-                    Order {a.order_id} -- {a.customer_email}
-                  </div>
-                  <div className="approval-meta">
-                    Decided {formatDate(a.decided_at)} by {a.decided_by}
-                  </div>
-                </div>
-              </div>
-            ))}
+      {last && (
+        <div className="card" role="status">
+          <div>
+            Request #{last.request_id}:{" "}
+            <span className={`badge ${last.status}`}>{last.status}</span>
           </div>
-        </>
-      )}
-
-      <h2 className="section-title">Outbound email log (mocked)</h2>
-      <div className="card email-list">
-        {emails.length === 0 && (
-          <div className="empty-state">No emails sent yet.</div>
-        )}
-        {emails.slice(0, 15).map((e) => (
-          <div key={e.id} className="email-item">
-            <div className="subject">
-              {e.subject}{" "}
-              <span className="approval-meta">-&gt; {e.to_email}</span>
+          {last.customer_reply && (
+            <div className="approval-meta">
+              Customer was told: {last.customer_reply}
             </div>
-            <div className="body">{e.body}</div>
-          </div>
-        ))}
-      </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
