@@ -38,9 +38,8 @@ export interface ValidationErrorItem {
   type: string;
 }
 
-// --- Chat & admin types ---
-// Mirrors backend/app_reference/schemas.py. These endpoints are NOT in backend/app yet.
-export type ChatRole = "user" | "assistant" | "system";
+// --- Chat history shown in the widget ---
+export type ChatRole = "user" | "assistant";
 
 export interface ChatMessage {
   role: ChatRole;
