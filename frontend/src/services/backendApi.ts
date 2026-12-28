@@ -12,6 +12,7 @@ import type {
   ReturnEligibility,
   TokenResponse,
   CurrentUser,
+  ChatTurn,
 } from "../types/api";
 
 const enc = encodeURIComponent;
@@ -69,6 +70,17 @@ export const backendApi = createApi({
     getReturnEligibility: build.query<ReturnEligibility, string>({
       query: (id) => `/orders/${enc(id)}/return-eligibility`,
     }),
+    // --- chat ---
+    confirmChat: build.mutation<
+      ChatTurn,
+      { threadId: string; confirmed: boolean }
+    >({
+      query: ({ threadId, confirmed }) => ({
+        url: `/chat/${enc(threadId)}/confirm`,
+        method: "POST",
+        body: { confirmed },
+      }),
+    }),
   }),
 });
 
@@ -78,4 +90,5 @@ export const {
   useListOrdersQuery,
   useGetOrderQuery,
   useGetReturnEligibilityQuery,
+  useConfirmChatMutation,
 } = backendApi;

@@ -7,6 +7,7 @@ import AdminDashboard from "./components/AdminDashboard";
 import LoginPage from "./pages/LoginPage";
 import NotFound from "./pages/NotFound";
 import RequireAdmin from "./features/auth/RequireAdmin";
+import RequireAuth from "./features/auth/RequireAuth";
 
 const navClass = ({ isActive }: { isActive: boolean }) =>
   `tab-button ${isActive ? "active" : ""}`;
@@ -58,7 +59,9 @@ export default function App() {
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<Navigate to="/chat" replace />} />
-        <Route path="chat" element={<ChatWidget />} />
+        <Route element={<RequireAuth />}>
+          <Route path="chat" element={<ChatWidget />} />
+        </Route>
         <Route element={<RequireAdmin />}>
           <Route path="admin" element={<AdminDashboard />} />
         </Route>

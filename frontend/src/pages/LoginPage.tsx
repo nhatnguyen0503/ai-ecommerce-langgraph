@@ -10,7 +10,7 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   // Where to go after login: the page that sent us here, or /admin by default.
-  const from = (location.state as { from?: string } | null)?.from ?? "/admin";
+  const from = (location.state as { from?: string } | null)?.from ?? "/chat";
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");

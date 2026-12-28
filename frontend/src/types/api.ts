@@ -96,3 +96,28 @@ export interface CurrentUser {
   email: string;
   role: "customer" | "admin";
 }
+
+// --- Chat (backend/app/routers/chat.py) ---
+export type WaitingFor = "customer_confirmation" | "admin_approval";
+
+export interface PendingQuestion {
+  type: WaitingFor;
+  action?: string;
+  order_id?: string;
+  status?: string;
+}
+
+/** Same shape as the backend's ChatOut, and the data of the "done" event. */
+export interface ChatTurn {
+  thread_id: string;
+  reply: string | null;
+  waiting_for: WaitingFor | null;
+  question: PendingQuestion | null;
+}
+
+export type ChatStreamEvent =
+  | { event: "thread"; data: { thread_id: string } }
+  | { event: "status"; data: { node: string } }
+  | { event: "token"; data: { text: string } }
+  | { event: "done"; data: ChatTurn }
+  | { event: "error"; data: { detail: string } };
