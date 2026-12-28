@@ -1,98 +1,151 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { FetchBaseQueryError } from "@reduxjs/toolkit/query";
-import {
-  useGetMessagesQuery,
-  useSendMessageMutation,
-} from "../services/agentApi";
-import { queryErrorText } from "../services/queryError";
 import { useAppDispatch, useAppSelector } from "../hooks";
+import { loggedOut } from "../features/auth/authSlice";
 import {
-  awaitingApprovalChanged,
-  messagesLoaded,
+  conversationReset,
   sendFailed,
-  sendFinished,
   sendStarted,
-  userMessageAdded,
+  stepStarted,
+  streamEnded,
+  threadStarted,
+  tokenReceived,
+  turnFinished,
 } from "../features/chat/chatSlice";
+import { ChatStreamError, streamChat } from "../services/chatStream";
+import { useConfirmChatMutation } from "../services/backendApi";
+import { queryErrorText } from "../services/queryError";
+import type { PendingQuestion } from "../types/api";
+
+// Graph node -> what the customer sees while it runs.
+const STEP_LABELS: Record<string, string> = {
+  extract_intent: "Reading your message…",
+  lookup_order: "Looking up your order…",
+  check_eligibility: "Checking the 14-day return window…",
+  approval_gate: "Checking the refund amount…",
+  escalate_for_approval: "Sending your return for review…",
+  confirm_cancel: "Preparing the cancellation…",
+  apply_cancellation: "Cancelling your order…",
+  finalize: "Finishing up…",
+  acknowledge: "Writing a reply…",
+  respond: "Writing a reply…",
+};
+
+function questionText(q: PendingQuestion): string {
+  if (q.action === "cancel_order") {
+    const status = q.status ? ` It is ${q.status.replace(/_/g, " ")}.` : "";
+    return `Cancel order ${q.order_id}?${status}`;
+  }
+  return "Please confirm to continue.";
+}
 
 export default function ChatWidget() {
   const dispatch = useAppDispatch();
-  const { sessionId, messages, sending, awaitingApproval, error } =
-    useAppSelector((state) => state.chat);
+  const token = useAppSelector((s) => s.auth.token);
+  const {
+    threadId,
+    messages,
+    draft,
+    step,
+    sending,
+    waitingFor,
+    question,
+    error,
+  } = useAppSelector((s) => s.chat);
   const [input, setInput] = useState("");
+  const [confirmChat] = useConfirmChatMutation();
   const bottomRef = useRef<HTMLDivElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+  }, [messages, draft]);
 
-  // One query does both jobs: initial load, and polling while a refund awaits approval.
-  const { data: serverMessages } = useGetMessagesQuery(sessionId, {
-    pollingInterval: awaitingApproval ? 5000 : 0, // 0 = no polling
-  });
-  const [sendMessage] = useSendMessageMutation();
-
-  // Sync server history into the slice when the server has more than we show.
-  useEffect(() => {
-    if (!serverMessages) return;
-    if (serverMessages.length > messages.length) {
-      dispatch(messagesLoaded(serverMessages));
-      dispatch(awaitingApprovalChanged(false));
-    }
-  }, [serverMessages, messages.length, dispatch]);
+  // Leaving the page stops reading the stream.
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   async function handleSend(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const text = input.trim();
-    if (!text || sending) return;
-
-    dispatch(userMessageAdded(text));
+    if (!text || sending || !token) return;
     setInput("");
-    dispatch(sendStarted());
+    dispatch(sendStarted(text));
 
+    const controller = new AbortController();
+    abortRef.current = controller;
     try {
-      const res = await sendMessage({ sessionId, message: text }).unwrap();
-      // The backend returns the authoritative history for the messages that
-      // made it into a checkpoint. When the graph paused for approval, its
-      // own "respond" node never ran, so `res.reply` is a synthetic
-      // "submitted for review" notice that only exists client-side here.
-      const base =
-        res.messages && res.messages.length ? res.messages : messages;
+      await streamChat(
+        { message: text, threadId, token, signal: controller.signal },
+        (event) => {
+          switch (event.event) {
+            case "thread":
+              dispatch(threadStarted(event.data.thread_id));
+              break;
+            case "status":
+              dispatch(stepStarted(event.data.node));
+              break;
+            case "token":
+              dispatch(tokenReceived(event.data.text));
+              break;
+            case "done":
+              dispatch(turnFinished(event.data));
+              break;
+            case "error":
+              dispatch(sendFailed(event.data.detail));
+              break;
+          }
+        },
+      );
+      dispatch(streamEnded());
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      if (err instanceof ChatStreamError && err.status === 401) {
+        dispatch(loggedOut()); // RequireAuth sends the user to the login page
+        return;
+      }
       dispatch(
-        messagesLoaded(
-          res.status === "awaiting_approval"
-            ? [...base, { role: "assistant", content: res.reply }]
-            : base,
+        sendFailed(
+          err instanceof ChatStreamError
+            ? err.message
+            : "Cannot reach the support agent. Please try again.",
         ),
       );
-      dispatch(awaitingApprovalChanged(res.status === "awaiting_approval"));
+    }
+  }
+
+  async function answer(confirmed: boolean) {
+    if (!threadId) return;
+    dispatch(sendStarted(confirmed ? "Yes, cancel it" : "No, keep it"));
+    try {
+      const turn = await confirmChat({ threadId, confirmed }).unwrap();
+      dispatch(turnFinished(turn));
     } catch (err) {
       dispatch(
         sendFailed(
           queryErrorText(
             err as FetchBaseQueryError,
-            "Something went wrong talking to the support agent.",
+            "Could not send your answer.",
           ),
         ),
       );
-    } finally {
-      dispatch(sendFinished());
     }
   }
 
+  const mustAnswer =
+    waitingFor === "customer_confirmation" && question !== null;
+
   return (
     <div className="card chat-card">
-      {awaitingApproval && (
+      {waitingFor === "admin_approval" && (
         <div className="status-banner">
-          A refund on this conversation is waiting for admin approval. This chat
-          will update automatically once it's decided.
+          Our team is reviewing this return request.
         </div>
       )}
       <div className="chat-messages">
-        {messages.length === 0 && (
+        {messages.length === 0 && !sending && (
           <div className="empty-state">
-            Try: "What's the status of order FI-10236?" or "I want to return
-            order FI-10236, it doesn't fit."
+            Try: "Where is my order FI-10237?" or "I want to return order
+            FI-10236, it doesn't fit."
           </div>
         )}
         {messages.map((m, i) => (
@@ -103,6 +156,25 @@ export default function ChatWidget() {
             {m.content}
           </div>
         ))}
+        {sending && draft && (
+          <div className="bubble assistant streaming">{draft}</div>
+        )}
+        {sending && !draft && (
+          <div className="chat-step" role="status">
+            {step ? (STEP_LABELS[step] ?? "Working…") : "Sending…"}
+          </div>
+        )}
+        {mustAnswer && (
+          <div className="confirm-box">
+            <p>{questionText(question)}</p>
+            <div className="decision-buttons">
+              <button className="primary-button" onClick={() => answer(true)}>
+                Yes, cancel it
+              </button>
+              <button onClick={() => answer(false)}>No, keep it</button>
+            </div>
+          </div>
+        )}
         <div ref={bottomRef} />
       </div>
       {error && (
@@ -118,15 +190,21 @@ export default function ChatWidget() {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder="Ask about an order or request a return..."
-          disabled={sending}
+          disabled={sending || mustAnswer}
         />
-        <button type="submit" disabled={sending || !input.trim()}>
+        <button type="submit" disabled={sending || mustAnswer || !input.trim()}>
           {sending ? "Sending..." : "Send"}
         </button>
       </form>
       <div className="hint">
-        Session: {sessionId} -- sample order codes: FI-10234, FI-10235,
-        FI-10236, FI-10237, FI-10238
+        Sample orders: FI-10234 to FI-10239.{" "}
+        <button
+          className="link-button"
+          onClick={() => dispatch(conversationReset())}
+          disabled={sending}
+        >
+          New conversation
+        </button>
       </div>
     </div>
   );
