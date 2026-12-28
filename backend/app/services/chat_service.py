@@ -2,15 +2,17 @@
 
 import logging
 import uuid
-from dataclasses import dataclass
-from typing import Any, Literal
+from collections.abc import Iterator
+from dataclasses import asdict, dataclass
+from typing import Any, Literal, cast
 
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import Command
 
 from app.agent.refund.context import GraphContext
 from app.agent.refund.runtime import AgentRuntime
+from app.agent.refund.state import AgentState
 from app.config import get_settings
 from app.models import ChatThread, User
 from app.repositories.chat_repository import ChatRepository
@@ -19,6 +21,9 @@ from app.services.order_service import OrderService
 logger = logging.getLogger(__name__)
 
 WaitingFor = Literal["customer_confirmation", "admin_approval"]
+
+# Only the customer-facing reply is streamed; extract_intent's JSON never reaches the browser.
+REPLY_NODES = {"respond", "acknowledge"}
 
 
 class ThreadNotFoundError(Exception):
@@ -61,6 +66,32 @@ class ChatService:
         if question is None or question.get("type") != "customer_confirmation":
             raise NotWaitingForCustomerError(thread.id)
         return self._run(Command(resume={"confirmed": confirmed}), thread.id, viewer=user)
+
+    def stream_send(
+        self, user: User, message: str, thread_id: str | None
+    ) -> Iterator[tuple[str, dict[str, Any]]]:
+        """Like send(), but yields events while the graph runs: thread, status, token, done."""
+        thread = self._own_thread(user, thread_id) if thread_id else self._new_thread(user)
+        yield "thread", {"thread_id": thread.id}
+
+        before = self._message_count(thread.id)
+        graph_input: AgentState = {"messages": [HumanMessage(message)]}
+        for mode, payload in self.runtime.graph.stream(
+            graph_input,
+            self._config(thread.id),
+            context=self._context(thread.id, user),
+            stream_mode=["tasks", "messages"],
+        ):
+            if mode == "tasks":
+                task = cast(dict[str, Any], payload)
+                if "input" in task:  # a node starts (its input is not sent)
+                    yield "status", {"node": task["name"]}
+            elif mode == "messages":
+                chunk, metadata = cast(tuple[BaseMessage, dict[str, Any]], payload)
+                is_piece = isinstance(chunk, AIMessageChunk)  # the full AIMessage repeats them
+                if is_piece and metadata.get("langgraph_node") in REPLY_NODES and chunk.content:
+                    yield "token", {"text": str(chunk.content)}
+        yield "done", asdict(self._turn(thread.id, before))
 
     # --- admin --------------------------------------------------------------------
 
@@ -111,21 +142,21 @@ class ChatService:
         question: dict[str, Any] = snap.interrupts[0].value
         return question
 
-    def _run(self, graph_input: Any, thread_id: str, viewer: User) -> ChatTurn:
-        """One turn of the graph; the reply is the newest AI message of THIS turn only."""
-        settings = get_settings()
-        context = GraphContext(
+    def _context(self, thread_id: str, viewer: User) -> GraphContext:
+        return GraphContext(
             service=self.orders,
             viewer=viewer,
             llm=self.runtime.llm,
             thread_id=thread_id,
-            refund_ceiling_eur=settings.auto_approve_refund_ceiling_eur,
+            refund_ceiling_eur=get_settings().auto_approve_refund_ceiling_eur,
         )
-        config = self._config(thread_id)
-        before = len(self.runtime.graph.get_state(config).values.get("messages", []))
-        self.runtime.graph.invoke(graph_input, config, context=context)
 
-        messages = self.runtime.graph.get_state(config).values.get("messages", [])
+    def _message_count(self, thread_id: str) -> int:
+        return len(self.runtime.graph.get_state(self._config(thread_id)).values.get("messages", []))
+
+    def _turn(self, thread_id: str, before: int) -> ChatTurn:
+        """The newest AI reply of this turn, and who the graph waits for."""
+        messages = self.runtime.graph.get_state(self._config(thread_id)).values.get("messages", [])
         new_replies = [m for m in messages[before:] if isinstance(m, AIMessage)]
         question = self._pending_question(thread_id)
         return ChatTurn(
@@ -134,3 +165,10 @@ class ChatService:
             waiting_for=question.get("type") if question else None,
             question=question,
         )
+
+    def _run(self, graph_input: Any, thread_id: str, viewer: User) -> ChatTurn:
+        before = self._message_count(thread_id)
+        self.runtime.graph.invoke(
+            graph_input, self._config(thread_id), context=self._context(thread_id, viewer)
+        )
+        return self._turn(thread_id, before)

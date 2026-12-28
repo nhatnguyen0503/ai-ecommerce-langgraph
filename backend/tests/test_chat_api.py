@@ -1,7 +1,10 @@
 """Chat and admin endpoints over HTTP, with the real graph, InMemorySaver and a scripted LLM."""
 
+import json
+
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
+from rich.pretty import pprint
 
 from app.agent.refund.context import Intent
 from app.agent.refund.graph import build_graph
@@ -185,3 +188,74 @@ def test_deciding_twice_is_a_conflict(api, db, llm):
 
     assert second.status_code == 409
     assert db.get(ReturnRequest, request_id).status == "rejected"
+
+
+def read_events(response) -> list[tuple[str, dict]]:
+    events = []
+    for block in response.text.strip().split("\n\n"):
+        name_line, data_line = block.split("\n")
+        events.append(
+            (name_line.removeprefix("event: "), json.loads(data_line.removeprefix("data: ")))
+        )
+    return events
+
+
+def test_stream_reports_each_step_then_the_result(api, db, llm):
+    llm.intent = Intent(order_id="FI-10239", kind="order_status")
+
+    response = api.post(
+        "/chat/stream",
+        json={"message": "Where is FI-10239?"},
+        headers=auth(db, "aino@example.fi"),
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    events = read_events(response)
+    names = [name for name, _ in events]
+    assert names[0] == "thread" and names[-1] == "done"
+    steps = [data["node"] for name, data in events if name == "status"]
+    assert steps == ["extract_intent", "lookup_order", "respond"]
+    assert events[-1][1]["reply"] == "reply"
+
+
+def test_stream_on_someone_elses_thread_is_404(api, db, llm):
+    llm.intent = Intent(order_id="FI-10239", kind="order_status")
+    thread_id = chat(api, db, "aino@example.fi", "Where is FI-10239?").json()["thread_id"]
+
+    response = api.post(
+        "/chat/stream",
+        json={"message": "hi", "thread_id": thread_id},
+        headers=auth(db, "liisa@example.fi"),
+    )
+
+    assert response.status_code == 404
+
+
+def test_stream_sends_reply_pieces_once(api, db):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from langchain_core.messages import AIMessage, AIMessageChunk
+
+    from app.repositories.chat_repository import ChatRepository
+    from app.services.chat_service import ChatService
+
+    graph = MagicMock()
+    graph.stream.return_value = iter(
+        [
+            ("messages", (AIMessageChunk("Hel"), {"langgraph_node": "respond"})),
+            ("messages", (AIMessageChunk("lo"), {"langgraph_node": "respond"})),
+            ("messages", (AIMessage("Hello"), {"langgraph_node": "respond"})),  # the saved copy
+            ("messages", (AIMessageChunk('{"kind"'), {"langgraph_node": "extract_intent"})),
+        ]
+    )
+    graph.get_state.return_value = SimpleNamespace(values={"messages": []}, next=(), interrupts=())
+    service = ChatService(ChatRepository(db), MagicMock(), SimpleNamespace(graph=graph, llm=None))
+    user = db.query(User).filter_by(email="aino@example.fi").one()
+
+    tokens = [
+        data["text"] for name, data in service.stream_send(user, "hi", None) if name == "token"
+    ]
+    pprint(tokens)
+    assert tokens == ["Hel", "lo"]
