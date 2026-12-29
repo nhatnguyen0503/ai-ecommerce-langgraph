@@ -42,7 +42,7 @@ async function send(text: string) {
 describe("ChatWidget", () => {
   it("shows a hint when the conversation is empty", () => {
     renderWithProviders(<ChatWidget />, { token: "test-token" });
-    expect(screen.getByText(/Where is my order FI-10237/)).toBeInTheDocument();
+    expect(screen.getByText(/Where is my order\?/)).toBeInTheDocument();
   });
 
   it("streams the reply and keeps the final text", async () => {

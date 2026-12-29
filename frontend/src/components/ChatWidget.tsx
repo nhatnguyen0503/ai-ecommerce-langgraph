@@ -144,8 +144,8 @@ export default function ChatWidget() {
       <div className="chat-messages">
         {messages.length === 0 && !sending && (
           <div className="empty-state">
-            Try: "Where is my order FI-10237?" or "I want to return order
-            FI-10236, it doesn't fit."
+            Try: "Where is my order?" with one of your order numbers, or "I want
+            to return my order, it doesn't fit."
           </div>
         )}
         {messages.map((m, i) => (
