@@ -2,7 +2,6 @@ import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 
 export const API = "http://localhost:8000";
-export const AGENT = "http://localhost:8001";
 
 // Default handlers = the "happy path". Individual tests override with server.use(...)
 export const handlers = [
@@ -50,9 +49,7 @@ export const handlers = [
       },
     ]),
   ),
-  http.get(`${AGENT}/admin/pending-approvals`, () => HttpResponse.json([])),
-  http.get(`${AGENT}/admin/emails`, () => HttpResponse.json([])),
-  http.get(`${AGENT}/chat/:sessionId/messages`, () => HttpResponse.json([])),
+  http.get(`${API}/admin/returns`, () => HttpResponse.json([])),
 ];
 
 export const server = setupServer(...handlers);

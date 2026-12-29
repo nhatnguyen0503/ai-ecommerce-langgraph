@@ -13,9 +13,7 @@ COPY . .
 
 # Vite bakes VITE_* variables into the JS at BUILD time (not at run time).
 ARG VITE_API_BASE_URL=/api
-ARG VITE_AGENT_API_BASE_URL=http://localhost:8001
-ENV VITE_API_BASE_URL=$VITE_API_BASE_URL \
-    VITE_AGENT_API_BASE_URL=$VITE_AGENT_API_BASE_URL
+ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 
 RUN npm run build
 

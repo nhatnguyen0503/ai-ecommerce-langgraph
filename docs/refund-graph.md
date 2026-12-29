@@ -119,6 +119,7 @@ one LLM client, shared by every request through the `get_agent_runtime` dependen
 | Method | Path                           | Who      | What                                                                 |
 |--------|--------------------------------|----------|----------------------------------------------------------------------|
 | `POST` | `/chat`                        | customer | Send a message. Without `thread_id`, the server starts a new thread. |
+| `POST` | `/chat/stream`                 | customer | Same as `/chat`, streamed as server-sent events.                     |
 | `POST` | `/chat/{thread_id}/confirm`    | customer | Answer yes/no to the cancel question.                                |
 | `GET`  | `/admin/returns`               | admin    | Return requests waiting for a decision.                              |
 | `POST` | `/admin/returns/{id}/decision` | admin    | Approve or reject, then resume the customer's conversation.          |
@@ -139,6 +140,34 @@ Security rules:
 
 `ChatService` holds the logic; the routers only map requests and errors to HTTP.
 Tests: `tests/test_chat_api.py` (real graph, `InMemorySaver`, scripted LLM).
+
+### Streaming (`POST /chat/stream`)
+
+Same input and the same final result as `POST /chat`, sent as server-sent events while the
+graph runs:
+
+| Event    | When                                     | Data                                                         |
+|----------|------------------------------------------|--------------------------------------------------------------|
+| `thread` | first                                    | `{"thread_id": ...}`                                         |
+| `status` | a node starts                            | `{"node": "lookup_order"}`; the browser shows a friendly label |
+| `token`  | the LLM writes part of the reply         | `{"text": "Your order "}`                                    |
+| `done`   | the turn is over                         | the same body as `POST /chat`                                |
+| `error`  | the graph failed after the stream began  | `{"detail": ...}` (no internals)                             |
+
+`graph.stream(stream_mode=["tasks", "messages"])` gives both: `tasks` reports when a node starts,
+`messages` carries the LLM tokens. Only chunks (`AIMessageChunk`) from the reply nodes
+(`respond`, `acknowledge`) are sent, so the JSON from `extract_intent` never reaches the browser,
+and the complete `AIMessage` that LangGraph also emits is skipped (otherwise the reply arrives twice).
+
+- The ownership check runs before the response starts, so another customer's thread is still a
+  404, not a 200 with an error event.
+- `X-Accel-Buffering: no` tells nginx to pass each event through at once.
+- The browser reads the stream with `fetch` and `ReadableStream`
+  (`frontend/src/services/chatStream.ts`): `EventSource` cannot send a POST or an
+  `Authorization` header. Events can be split across network chunks, so the reader buffers
+  until a blank line.
+- The database session stays open until the stream ends: with the FastAPI version used here,
+  `yield` dependencies close after the response is sent.
 
 ## Run it
 
@@ -204,7 +233,9 @@ and `test_checkpointer.py` (database URL conversion).
 ## Not done yet
 
 - HTTP endpoints for the warehouse actions (they are still a script).
-- Streaming replies to the browser (server-sent events) and the React chat for the new API.
+- The customer's chat does not update by itself after an admin decides; there is no push or
+  history endpoint yet (the admin dashboard shows what the customer was told).
+- Chat history is lost on a page reload (the thread id lives only in the Redux store).
 - Per-turn fields (eligibility, cancel result, ...) stay in the state for the next message
   in the same thread; they should be reset at the start of each turn.
 - A connection pool for the checkpointer in the API (the scripts use one connection).

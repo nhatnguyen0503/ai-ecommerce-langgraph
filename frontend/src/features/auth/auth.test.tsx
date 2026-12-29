@@ -66,7 +66,11 @@ describe("login flow", () => {
   it("blocks customers from the admin page", async () => {
     server.use(
       http.get(`${API}/auth/me`, () =>
-        HttpResponse.json({ id: 2, email: "aino@example.fi", role: "customer" }),
+        HttpResponse.json({
+          id: 2,
+          email: "aino@example.fi",
+          role: "customer",
+        }),
       ),
     );
     renderWithProviders(<TestRoutes />, {
