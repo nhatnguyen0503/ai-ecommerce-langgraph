@@ -23,6 +23,9 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         # Send the host name during the TLS handshake (SNI) when BACKEND_URL is https://
         proxy_ssl_server_name on;
+        # Pass the chat stream (server-sent events) through at once. The backend's
+        # X-Accel-Buffering header can be dropped by the platform proxy in between.
+        proxy_buffering off;
     }
 
     # Single-page app: unknown paths (e.g. /admin after F5) return index.html,
