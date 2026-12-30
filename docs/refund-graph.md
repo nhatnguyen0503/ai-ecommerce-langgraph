@@ -230,6 +230,13 @@ The service is tested on its own too: `test_cancel_order.py` (cancel rules, refu
 `test_return_received.py` (refund on arrival, once), `test_return_requests.py` (deciding once)
 and `test_checkpointer.py` (database URL conversion).
 
+### Checkpointer connections
+
+The API keeps a small psycopg `ConnectionPool` (1–4 connections) for the checkpointer, and
+checks each connection before use (`check=ConnectionPool.check_connection`). Neon's free tier
+suspends the database after ~5 minutes without queries and closes every open connection; with a
+single long-lived connection the next chat failed with "the connection is closed".
+
 ## Not done yet
 
 - HTTP endpoints for the warehouse actions (they are still a script).
@@ -238,5 +245,4 @@ and `test_checkpointer.py` (database URL conversion).
 - Chat history is lost on a page reload (the thread id lives only in the Redux store).
 - Per-turn fields (eligibility, cancel result, ...) stay in the state for the next message
   in the same thread; they should be reset at the start of each turn.
-- A connection pool for the checkpointer in the API (the scripts use one connection).
 - Real Posti and payment provider APIs (both are mocked).
