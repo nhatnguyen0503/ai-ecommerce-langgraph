@@ -5,7 +5,7 @@
 # --- Secrets ---------------------------------------------------------------
 # Real secrets are injected at runtime as environment variables, never baked into the image.
 .env
-.env.example
+.env.*
 
 # --- Local data ------------------------------------------------------------
 # Dev databases from this machine. Production uses its own DB (Postgres + volume);

@@ -4,15 +4,16 @@ import logging
 from collections.abc import Iterator
 from typing import Annotated
 
-from fastapi import APIRouter, Path
+from fastapi import APIRouter, Depends, Path
 from fastapi.responses import StreamingResponse
 
-from app.dependencies import ChatServiceDep, CurrentUser
+from app.dependencies import ChatServiceDep, CurrentUser, limit_chat
 from app.schemas import ChatIn, ChatOut, ConfirmIn
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/chat", tags=["chat"])
+# Every chat endpoint counts against the same per-user limit.
+router = APIRouter(prefix="/chat", tags=["chat"], dependencies=[Depends(limit_chat)])
 
 ThreadId = Annotated[str, Path(pattern=r"^[0-9a-f-]{36}$")]
 

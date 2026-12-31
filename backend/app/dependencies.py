@@ -116,3 +116,18 @@ def limit_login_attempts(
             detail="Too many login attempts. Try again later.",
             headers={"Retry-After": str(int(retry_after) + 1)},
         )
+
+
+# 20 chat turns per minute per user: enough for a person, stops a script from
+# using up the LLM quota of the public demo.
+chat_limiter = RateLimiter(max_attempts=20, window_seconds=60)
+
+
+def limit_chat(user: CurrentUser) -> None:
+    retry_after = chat_limiter.hit(f"user:{user.id}")
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many messages. Please wait a moment.",
+            headers={"Retry-After": str(int(retry_after) + 1)},
+        )

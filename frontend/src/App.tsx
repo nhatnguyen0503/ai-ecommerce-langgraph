@@ -14,8 +14,8 @@ const navClass = ({ isActive }: { isActive: boolean }) =>
 
 function Layout() {
   const token = useAppSelector((s) => s.auth.token);
-  // Skipped when logged out; shares the cached /auth/me with RequireAdmin.
-  const { data: me } = useMeQuery(undefined, { skip: !token });
+  // currentData, not data: data keeps the last user after logout (skip).
+  const { currentData: me } = useMeQuery(undefined, { skip: !token });
   const dispatch = useAppDispatch();
 
   function logout() {

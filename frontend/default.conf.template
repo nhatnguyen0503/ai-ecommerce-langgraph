@@ -1,9 +1,12 @@
+# Access log without client IPs or user agents (personal data under GDPR).
+log_format privacy '[$time_local] "$request" $status $body_bytes_sent $request_time';
 server {
     listen 80;
     server_name _;
 
     root /usr/share/nginx/html;
     index index.html;
+    access_log /var/log/nginx/access.log privacy;
 
     # Same security headers as the API (see SECURITY.md)
     add_header X-Content-Type-Options "nosniff" always;
