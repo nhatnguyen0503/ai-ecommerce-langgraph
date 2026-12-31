@@ -71,7 +71,7 @@ export default function AdminDashboard() {
                   Request #{r.id}, order {r.order_id}
                 </div>
                 <div className="approval-meta">
-                  Requested {new Date(r.created_at).toLocaleString()}
+                  Requested {new Date(r.created_at).toLocaleString("fi-FI")}
                 </div>
               </div>
               <div className="decision-buttons">

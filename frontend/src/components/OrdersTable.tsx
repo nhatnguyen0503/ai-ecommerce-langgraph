@@ -51,7 +51,7 @@ export default function OrdersTable() {
               <td>
                 {o.total_amount.toFixed(2)} {o.currency}
               </td>
-              <td>{new Date(o.order_date).toLocaleDateString()}</td>
+              <td>{new Date(o.order_date).toLocaleDateString("fi-FI")}</td>
             </tr>
           ))}
         </tbody>

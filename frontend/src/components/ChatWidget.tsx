@@ -197,7 +197,7 @@ export default function ChatWidget() {
         </button>
       </form>
       <div className="hint">
-        Sample orders: FI-10234 to FI-10239.{" "}
+        Sample orders: FI-10234 to FI-10240 (each account sees only its own).{" "}
         <button
           className="link-button"
           onClick={() => dispatch(conversationReset())}
