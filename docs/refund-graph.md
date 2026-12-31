@@ -239,10 +239,20 @@ single long-lived connection the next chat failed with "the connection is closed
 
 ## Not done yet
 
+Found during the review of the live demo and planned for later roadmap items:
+
+- **The customer's chat does not update by itself after an admin decides**, and chat history
+  is lost on a page reload: chat history and memory (roadmap #20).
+- **Per-turn fields** (eligibility, cancel result, ...) stay in the state for the next message
+  in the same thread; they should be reset at the start of each turn (roadmap #20).
+- **One database user for everything**: the app runs migrations and `PostgresSaver.setup()` at
+  startup, so it needs to create tables. A separate migration user and a runtime user with
+  fewer rights belong to the guardrails work (roadmap #25).
+- **Retries and fallbacks** for LLM errors and rate limits (roadmap #24). A failed graph run
+  can leave an empty chat thread; `app.reset_demo` cleans those up for the demo.
+- **Proxy buffering** is off for all of `/api/` in nginx; only the chat stream needs it off
+  (roadmap #26, small optimisation).
+- **`orders.total_amount` is a float**: amounts are formatted with 2 decimals for the LLM, but
+  the column should become `Numeric` (separate migration).
 - HTTP endpoints for the warehouse actions (they are still a script).
-- The customer's chat does not update by itself after an admin decides; there is no push or
-  history endpoint yet (the admin dashboard shows what the customer was told).
-- Chat history is lost on a page reload (the thread id lives only in the Redux store).
-- Per-turn fields (eligibility, cancel result, ...) stay in the state for the next message
-  in the same thread; they should be reset at the start of each turn.
 - Real Posti and payment provider APIs (both are mocked).
