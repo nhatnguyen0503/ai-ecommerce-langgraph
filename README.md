@@ -2,7 +2,18 @@
 
 [![CI](https://github.com/nhatnguyen0503/ai-ecommerce-langgraph/actions/workflows/ci.yml/badge.svg)](https://github.com/nhatnguyen0503/ai-ecommerce-langgraph/actions/workflows/ci.yml)
 
-**Live demo:** coming soon (cloud deployment is in progress).
+**Live demo:** https://ecommerce-frontend-79bf.onrender.com
+
+| Account | Role | Try |
+|---|---|---|
+| `aino@example.fi` | customer | "Where is my order FI-10234?", "Cancel order FI-10239" |
+| `liisa@example.fi` | customer | "I want to return order FI-10236, it doesn't fit" (over 100 EUR, needs an admin) |
+| `mikko@example.fi` | customer | "I want to return order FI-10235" (outside the 14-day window) |
+| `admin@example.fi` | admin | Admin dashboard: approve or reject returns |
+
+Password for all demo accounts: `nordic_cart_demo_2027`. The demo runs on free tiers
+(Render, Neon): the first request after a quiet period can take 30–60 seconds while the
+servers wake up. The demo data is shared by everyone who tries it.
 
 A customer-support chatbot that actually looks up orders in a database, applies
 Finland's 14-day consumer return window, and -- for refunds over 100 EUR --
@@ -47,7 +58,7 @@ flowchart LR
 flowchart LR
     PR["Pull request"] --> CI["GitHub Actions<br/>lint, types, tests, migrations, docker build"]
     CI -->|"merge to main"| Publish["Push images to ghcr.io<br/>tag = commit SHA"]
-    Publish -.->|"next step"| Deploy["Cloud deploy (planned)"]
+    Publish -->|"deploy hook, image :sha"| Deploy["Render<br/>backend + frontend, Neon Postgres"]
 ```
 
 ## How the human-in-the-loop flow works
@@ -229,6 +240,7 @@ Roles: `admin` or `customer` (default). Passwords must be 12–128 characters.
 
 - Swagger UI (`/docs`) is not reachable: the backend does not publish a port, only nginx
   talks to it on the internal Docker network. Run the backend without Docker to use `/docs`.
+- The live demo uses free tiers: the services sleep when idle, so the first request can be slow.
 
 ## Running it without Docker (development)
 
