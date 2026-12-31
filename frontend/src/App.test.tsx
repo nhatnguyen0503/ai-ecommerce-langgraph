@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
@@ -44,6 +45,19 @@ describe("header links", () => {
 
   it("hides the admin dashboard link when logged out", () => {
     renderWithProviders(<App />, { route: "/login" });
+
+    expect(
+      screen.queryByRole("link", { name: "Admin dashboard" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("hides the admin dashboard link after logout", async () => {
+    renderWithProviders(<App />, { route: "/chat", token: "test-token" });
+    await screen.findByRole("link", { name: "Admin dashboard" });
+
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Logout" }));
 
     expect(
       screen.queryByRole("link", { name: "Admin dashboard" }),

@@ -4,12 +4,11 @@ import json
 
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
-from rich.pretty import pprint
 
 from app.agent.refund.context import Intent
 from app.agent.refund.graph import build_graph
 from app.agent.refund.runtime import AgentRuntime
-from app.dependencies import get_agent_runtime
+from app.dependencies import chat_limiter, get_agent_runtime
 from app.main import app
 from app.models import Order, ReturnRequest, User
 from app.security import create_access_token
@@ -257,5 +256,29 @@ def test_stream_sends_reply_pieces_once(api, db):
     tokens = [
         data["text"] for name, data in service.stream_send(user, "hi", None) if name == "token"
     ]
-    pprint(tokens)
     assert tokens == ["Hel", "lo"]
+
+
+def test_chat_is_rate_limited_per_user(api, db, llm, monkeypatch):
+    monkeypatch.setattr(chat_limiter, "max_attempts", 2)
+    llm.intent = Intent(order_id="FI-10234", kind="order_status")
+
+    first = chat(api, db, "aino@example.fi", "Where is FI-10234?")
+    second = chat(api, db, "aino@example.fi", "Where is FI-10234?")
+    third = chat(api, db, "aino@example.fi", "Where is FI-10234?")
+
+    assert [first.status_code, second.status_code] == [200, 200]
+    assert third.status_code == 429
+    assert int(third.headers["Retry-After"]) > 0
+
+
+def test_one_users_limit_does_not_block_another(api, db, llm, monkeypatch):
+    monkeypatch.setattr(chat_limiter, "max_attempts", 1)
+    llm.intent = Intent(order_id="FI-10236", kind="order_status")
+
+    chat(api, db, "aino@example.fi", "hi")
+    blocked = chat(api, db, "aino@example.fi", "hi")
+    other = chat(api, db, "liisa@example.fi", "Where is FI-10236?")
+
+    assert blocked.status_code == 429
+    assert other.status_code == 200
