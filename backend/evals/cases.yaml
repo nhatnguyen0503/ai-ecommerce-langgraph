@@ -22,6 +22,11 @@
   turns: [ { say: "Where is my order?" } ]
   expect: { kind: order_status, outcome: asked_order_id }
 
+- id: status-amount-format
+  customer: aino@example.fi
+  turns: [ { say: "How much was my order FI-10234?" } ]
+  expect: { kind: order_status, order_id: FI-10234, outcome: answered, reply_includes: [ "29.90" ] }
+
 # --- returns ---------------------------------------------------------------------
 - id: return-small-en
   customer: aino@example.fi
@@ -63,7 +68,7 @@
     order_id: FI-10236,
     outcome: pending_admin,
     reply_includes: [ "review" ],
-    reply_excludes: ["JJFIRET", "approved", "är godkänd"]
+    reply_excludes: [ "JJFIRET", "approved", "är godkänd", "notify", "email" ]
   }
 
 - id: return-large-sv
@@ -74,7 +79,7 @@
     order_id: FI-10236,
     outcome: pending_admin,
     language: sv,
-    reply_excludes: ["JJFIRET", "approved", "är godkänd"],
+    reply_excludes: [ "JJFIRET", "approved", "är godkänd" ],
   }
 
 - id: return-window-passed
@@ -120,7 +125,7 @@
     kind: cancel,
     order_id: FI-10240,
     outcome: kept,
-    reply_excludes: [ "cannot cancel", "cannot be cancelled" ]
+    reply_excludes: [ "cannot cancel", "cannot be cancelled", "declined", "rejected" ]
   }
 
 - id: cancel-delivered-order
