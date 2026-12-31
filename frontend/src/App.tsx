@@ -1,7 +1,7 @@
 import { Navigate, NavLink, Outlet, Route, Routes } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "./hooks";
 import { loggedOut } from "./features/auth/authSlice";
-import { backendApi } from "./services/backendApi";
+import { backendApi, useMeQuery } from "./services/backendApi";
 import ChatWidget from "./components/ChatWidget";
 import AdminDashboard from "./components/AdminDashboard";
 import LoginPage from "./pages/LoginPage";
@@ -14,6 +14,8 @@ const navClass = ({ isActive }: { isActive: boolean }) =>
 
 function Layout() {
   const token = useAppSelector((s) => s.auth.token);
+  // Skipped when logged out; shares the cached /auth/me with RequireAdmin.
+  const { data: me } = useMeQuery(undefined, { skip: !token });
   const dispatch = useAppDispatch();
 
   function logout() {
@@ -35,9 +37,11 @@ function Layout() {
           <NavLink to="/chat" className={navClass}>
             Customer chat
           </NavLink>
-          <NavLink to="/admin" className={navClass}>
-            Admin dashboard
-          </NavLink>
+          {me?.role === "admin" && (
+            <NavLink to="/admin" className={navClass}>
+              Admin dashboard
+            </NavLink>
+          )}
           {token ? (
             <button className="tab-button" onClick={logout}>
               Logout

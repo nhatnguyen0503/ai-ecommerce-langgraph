@@ -30,7 +30,7 @@ export default function LoginPage() {
   return (
     <div className="card" style={{ maxWidth: 360 }}>
       <h2 className="section-title" style={{ marginTop: 0 }}>
-        Admin login
+        Sign in
       </h2>
       {error && (
         <div
