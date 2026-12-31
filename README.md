@@ -275,6 +275,11 @@ covering every case: a cheap auto-approved return, an expensive one that needs a
 approval, an order past the 14-day window, and one that hasn't been delivered yet.
 See `backend/app/seed.py` for the exact numbers.
 
+Demo users are created on the first startup only. If you change `SEED_DEMO_PASSWORD` later,
+existing users keep their old password; create another one with `uv run python -m app.create_user`.
+To put the demo orders back to their starting state (fresh dates, no returns or chats):
+`uv run python -m app.reset_demo` (dry run), then `uv run python -m app.reset_demo --yes`.
+
 API docs are served at `http://localhost:8000/docs`.
 
 ### 3. Tests

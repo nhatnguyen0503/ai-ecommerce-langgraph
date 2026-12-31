@@ -9,10 +9,11 @@ import argparse
 import getpass
 import sys
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal
-from app.models import User
+from app.models import Order, User
 from app.repositories.user_repository import UserRepository
 from app.security import hash_password
 from app.services.auth_service import MAX_EMAIL_LENGTH, MAX_PASSWORD_LENGTH
@@ -37,7 +38,15 @@ def create_user(db: Session, email: str, password: str, role: str) -> User:
 
     user = User(email=email, hashed_password=hash_password(password), role=role)
     db.add(user)
-    db.commit()
+    db.flush()  # gives user.id without committing yet
+    # Orders placed with this email before the account existed now belong to it.
+    # Orders that already have an owner are left alone.
+    db.execute(
+        update(Order)
+        .where(Order.customer_email == email, Order.user_id.is_(None))
+        .values(user_id=user.id)
+    )
+    db.commit()  # the user and the linked orders are saved together, or not at all
     db.refresh(user)
     return user
 
