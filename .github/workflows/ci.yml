@@ -146,3 +146,21 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/ecommerce-frontend:latest
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,mode=max,scope=frontend
+
+  deploy:
+    needs: [ publish ]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      # Backend first: it runs the database migrations when it starts.
+      - name: Deploy backend on Render
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_BACKEND }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/ecommerce-backend:${{ github.sha }}
+        run: curl -fsS -X POST -G "$HOOK" --data-urlencode "imgURL=$IMAGE"
+
+      - name: Deploy frontend on Render
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_FRONTEND }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/ecommerce-frontend:${{ github.sha }}
+        run: curl -fsS -X POST -G "$HOOK" --data-urlencode "imgURL=$IMAGE"
