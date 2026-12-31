@@ -31,10 +31,10 @@ def extract_intent(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
 
 def route_after_extract(state: AgentState) -> Literal["lookup_order", "respond"]:
     kind = state.get("intent_kind", "other")
-    if kind in ("product_question", "other"):
+    if kind == "product_question" or not state.get("order_id"):
         return "respond"
-    if not state.get("order_id"):
-        return "respond"
+    # Any other request that names an order gets the order looked up (read only), so the
+    # reply never says "not found" for an order the customer owns.
     return "lookup_order"
 
 
@@ -198,6 +198,15 @@ def finalize(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
     return update
 
 
+def _order_fact(order: OrderFacts) -> str:
+    """Order facts as plain text, with the amount always shown with 2 decimals."""
+    delivered = order["delivered_date"] or "not delivered yet"
+    return (
+        f"order: id={order['id']}, status={order['status']}, "
+        f"total={order['total_amount']:.2f} EUR, delivered={delivered}"
+    )
+
+
 def respond(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
     """Issue 5: the LLM gets only these facts, never the customer's name or email."""
     kind = state.get("intent_kind", "other")
@@ -214,11 +223,12 @@ def respond(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
         if kind == "cancel" and state.get("cancel_confirmed") is False:
             # Only this fact: the order details made the LLM invent a reason.
             facts.append(
-                "The customer decided NOT to cancel. "
-                "The order stays as it is. Do not say it cannot be cancelled."
+                f"The customer chose to keep order {state['order']['id']}: nothing was changed. "
+                "Confirm in a friendly way that the order stays as it is. "
+                "Do not say the request was declined or rejected, or that it cannot be cancelled."
             )
         else:
-            facts.append(f"order={state['order']}")
+            facts.append(_order_fact(state["order"]))
             if kind == "cancel":
                 result = state.get("cancel_result")
                 if result == "cancelled":
@@ -238,7 +248,8 @@ def respond(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
     if state.get("approval_status") == "pending":
         facts.append(
             "The return is NOT approved yet: it was sent to a human for review. "
-            "Do not say it is approved; the customer will be told the decision."
+            "Do not say it is approved. The decision will appear in this chat, so the customer "
+            "can come back and ask about the order. Do not promise an email or a notification."
         )
     elif state.get("outcome_note"):
         facts.append(f"outcome={state['outcome_note']}")

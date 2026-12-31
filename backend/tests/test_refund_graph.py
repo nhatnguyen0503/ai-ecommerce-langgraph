@@ -131,6 +131,7 @@ def test_status_question_skips_the_return_check(db, owner):
     assert snap.next == ()
     assert "eligibility" not in snap.values  # lookup_order -> respond, no 14-day check
     assert "in_transit" in llm.facts[0]
+    assert "50.00 EUR" in llm.facts[0]  # amounts keep 2 decimals
 
 
 def test_other_customers_order_is_treated_as_missing(db, owner, other_customer):
@@ -320,6 +321,16 @@ def test_unclear_message_asks_what_the_customer_needs(db, owner):
     assert "unclear" in llm.facts[0]
 
 
+def test_other_request_with_an_order_id_looks_the_order_up(db, owner):
+    add_order(db, owner, "FI-30001", total=29.9, delivered_days_ago=1)
+    llm = FakeSupportLLM(Intent(order_id="FI-30001", kind="other"))
+
+    run(db, owner, llm, "How much was my order FI-30001?")
+
+    assert "No order" not in llm.facts[0]
+    assert "29.90 EUR" in llm.facts[0]
+
+
 @pytest.mark.parametrize("kind", ["order_status", "cancel", "product_question"])
 def test_only_a_return_request_can_create_a_return(db, owner, kind):
     add_order(db, owner, "FI-30001", total=50.0, delivered_days_ago=1)
@@ -383,7 +394,7 @@ def test_customer_can_keep_the_order(db, owner):
     assert result["cancel_result"] is None
     assert db.get(Order, "FI-30001").status == "processing"
     assert refunds(db) == 0
-    assert "NOT to cancel" in llm.facts[0]
+    assert "chose to keep order FI-30001" in llm.facts[0]
     assert "order=" not in llm.facts[0]  # no order details that invite an excuse
 
 

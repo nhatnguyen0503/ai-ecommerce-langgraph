@@ -10,7 +10,7 @@ EXTRACT_PROMPT = (
     "You read a customer-support chat for a Finnish web shop and classify the latest request.\n"
     "Order codes look like FI-10234.\n"
     "kind is exactly one of:\n"
-    "- order_status: where the order is, when it arrives\n"
+    "- order_status: where the order is, when it arrives, its status, total or details\n"
     "- return: send an item back or get a refund after delivery\n"
     "- cancel: cancel an order that has not arrived yet\n"
     "- product_question: sizes, stock, product details\n"
