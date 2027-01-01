@@ -75,6 +75,14 @@ export interface ChatTurn {
   question: PendingQuestion | null;
 }
 
+/** Same shape as the backend's HistoryOut (GET /chat/{thread_id}/messages). */
+export interface ChatHistory {
+  thread_id: string;
+  messages: ChatMessage[];
+  waiting_for: WaitingFor | null;
+  question: PendingQuestion | null;
+}
+
 export type ChatStreamEvent =
   | { event: "thread"; data: { thread_id: string } }
   | { event: "status"; data: { node: string } }

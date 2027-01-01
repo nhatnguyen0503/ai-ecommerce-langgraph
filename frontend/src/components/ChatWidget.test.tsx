@@ -168,4 +168,49 @@ describe("ChatWidget", () => {
 
     await expect.poll(() => store.getState().auth.token).toBeNull();
   });
+  it("restores the saved conversation after a reload", async () => {
+    localStorage.setItem("chat_thread_id", "t1");
+    server.use(
+      http.get(`${API}/chat/t1/messages`, () =>
+        HttpResponse.json({
+          thread_id: "t1",
+          messages: [
+            { role: "user", content: "Cancel FI-10239" },
+            { role: "assistant", content: "Do you want to cancel it?" },
+          ],
+          waiting_for: "customer_confirmation",
+          question: {
+            type: "customer_confirmation",
+            action: "cancel_order",
+            order_id: "FI-10239",
+          },
+        }),
+      ),
+    );
+    renderWithProviders(<ChatWidget />, { token: "test-token" });
+
+    expect(
+      await screen.findByText("Do you want to cancel it?"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Cancel FI-10239")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Yes, cancel it" }),
+    ).toBeInTheDocument();
+  });
+
+  it("starts a new conversation when the saved thread is gone", async () => {
+    localStorage.setItem("chat_thread_id", "t1");
+    server.use(
+      http.get(`${API}/chat/t1/messages`, () =>
+        HttpResponse.json({ detail: "Not found" }, { status: 404 }),
+      ),
+    );
+    const { store } = renderWithProviders(<ChatWidget />, {
+      token: "test-token",
+    });
+
+    expect(await screen.findByText(/Where is my order\?/)).toBeInTheDocument();
+    expect(store.getState().chat.threadId).toBeNull();
+    expect(localStorage.getItem("chat_thread_id")).toBeNull();
+  });
 });

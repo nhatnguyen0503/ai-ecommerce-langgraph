@@ -2,7 +2,7 @@
 
 import logging
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any, Literal, cast
 
@@ -92,6 +92,29 @@ class ChatService:
                 if is_piece and metadata.get("langgraph_node") in REPLY_NODES and chunk.content:
                     yield "token", {"text": str(chunk.content)}
         yield "done", asdict(self._turn(thread.id, before))
+
+    def list_threads(self, user: User) -> Sequence[ChatThread]:
+        return self.threads.list_threads(user.id)
+
+    def history(self, user: User, thread_id: str) -> dict[str, Any]:
+        """The customer-visible messages of one of the user's threads, and what it waits for."""
+        thread = self._own_thread(user, thread_id)  # someone else's thread -> 404
+        values = self.runtime.graph.get_state(self._config(thread.id)).values
+        messages = [
+            {
+                "role": "user" if isinstance(m, HumanMessage) else "assistant",
+                "content": str(m.content),
+            }
+            for m in values.get("messages", [])
+            if isinstance(m, HumanMessage | AIMessage) and m.content
+        ]
+        question = self._pending_question(thread.id)
+        return {
+            "thread_id": thread.id,
+            "messages": messages,
+            "waiting_for": question.get("type") if question else None,
+            "question": question,
+        }
 
     # --- admin --------------------------------------------------------------------
 

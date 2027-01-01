@@ -5,6 +5,7 @@ import type {
   ChatTurn,
   PendingQuestion,
   WaitingFor,
+  ChatHistory,
 } from "../../types/api";
 
 interface ChatState {
@@ -18,7 +19,27 @@ interface ChatState {
   error: string;
 }
 
-const initialState: ChatState = {
+const THREAD_KEY = "chat_thread_id";
+
+function loadThreadId(): string | null {
+  try {
+    return window.localStorage.getItem(THREAD_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function saveThreadId(threadId: string | null): void {
+  try {
+    if (threadId) window.localStorage.setItem(THREAD_KEY, threadId);
+    else window.localStorage.removeItem(THREAD_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+// A reset (new conversation, logout) must NOT read the saved thread back.
+const emptyState: ChatState = {
   threadId: null,
   messages: [],
   draft: "",
@@ -28,6 +49,12 @@ const initialState: ChatState = {
   question: null,
   error: "",
 };
+
+// Only when the app starts: pick up the thread from before the reload.
+const initialState = (): ChatState => ({
+  ...emptyState,
+  threadId: loadThreadId(),
+});
 
 export const chatSlice = createSlice({
   name: "chat",
@@ -45,6 +72,13 @@ export const chatSlice = createSlice({
     },
     threadStarted(state, action: PayloadAction<string>) {
       state.threadId = action.payload;
+    },
+    historyLoaded(state, action: PayloadAction<ChatHistory>) {
+      const history = action.payload;
+      state.threadId = history.thread_id;
+      state.messages = history.messages;
+      state.waitingFor = history.waiting_for;
+      state.question = history.question;
     },
     stepStarted(state, action: PayloadAction<string>) {
       state.step = action.payload;
@@ -77,11 +111,11 @@ export const chatSlice = createSlice({
       state.step = null;
       state.error = "The connection was lost. Please try again.";
     },
-    conversationReset: () => initialState,
+    conversationReset: () => emptyState,
   },
   // A different person may log in next on this browser: never show them this chat.
   extraReducers: (builder) => {
-    builder.addCase(loggedOut, () => initialState);
+    builder.addCase(loggedOut, () => emptyState);
   },
 });
 
@@ -94,6 +128,7 @@ export const {
   sendFailed,
   streamEnded,
   conversationReset,
+  historyLoaded,
 } = chatSlice.actions;
 
 export default chatSlice.reducer;

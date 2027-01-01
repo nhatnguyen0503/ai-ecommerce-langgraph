@@ -282,3 +282,65 @@ def test_one_users_limit_does_not_block_another(api, db, llm, monkeypatch):
 
     assert blocked.status_code == 429
     assert other.status_code == 200
+
+
+# --- history ------------------------------------------------------------------------
+
+
+def history(api, db, email: str, thread_id: str):
+    return api.get(f"/chat/{thread_id}/messages", headers=auth(db, email))
+
+
+def test_history_returns_the_messages_of_the_thread(api, db, llm):
+    llm.intent = Intent(order_id="FI-10239", kind="order_status")
+    thread_id = chat(api, db, "aino@example.fi", "Where is FI-10239?").json()["thread_id"]
+
+    response = history(api, db, "aino@example.fi", thread_id)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["messages"] == [
+        {"role": "user", "content": "Where is FI-10239?"},
+        {"role": "assistant", "content": "reply"},
+    ]
+    assert body["waiting_for"] is None
+    assert "order" not in body  # no internal state in the answer
+
+
+def test_history_shows_a_pending_cancel_question(api, db, llm):
+    llm.intent = Intent(order_id="FI-10239", kind="cancel")
+    thread_id = chat(api, db, "aino@example.fi", "Cancel FI-10239").json()["thread_id"]
+
+    body = history(api, db, "aino@example.fi", thread_id).json()
+
+    assert body["waiting_for"] == "customer_confirmation"
+    assert body["question"]["order_id"] == "FI-10239"
+
+
+def test_someone_elses_history_is_404(api, db, llm):
+    llm.intent = Intent(order_id="FI-10239", kind="order_status")
+    thread_id = chat(api, db, "aino@example.fi", "Where is FI-10239?").json()["thread_id"]
+
+    assert history(api, db, "liisa@example.fi", thread_id).status_code == 404
+
+
+def test_list_threads_returns_only_the_users_own_threads(api, db, llm):
+    llm.intent = Intent(order_id="FI-10239", kind="order_status")
+    first = chat(api, db, "aino@example.fi", "Where is FI-10239?").json()["thread_id"]
+    second = chat(api, db, "aino@example.fi", "Where is FI-10239?").json()["thread_id"]
+
+    mine = api.get("/chat/threads", headers=auth(db, "aino@example.fi")).json()
+    theirs = api.get("/chat/threads", headers=auth(db, "liisa@example.fi")).json()
+
+    assert {t["id"] for t in mine} == {first, second}
+    assert theirs == []
+
+
+def test_reading_history_does_not_count_against_the_chat_limit(api, db, llm, monkeypatch):
+    monkeypatch.setattr(chat_limiter, "max_attempts", 1)
+    llm.intent = Intent(order_id="FI-10239", kind="order_status")
+    thread_id = chat(api, db, "aino@example.fi", "Where is FI-10239?").json()["thread_id"]
+
+    statuses = [history(api, db, "aino@example.fi", thread_id).status_code for _ in range(3)]
+
+    assert statuses == [200, 200, 200]
