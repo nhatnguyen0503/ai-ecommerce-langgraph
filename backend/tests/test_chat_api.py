@@ -13,6 +13,7 @@ from app.main import app
 from app.models import Order, ReturnRequest, User
 from app.security import create_access_token
 from app.seed import ADMIN_EMAIL, SAMPLE_ORDERS
+from app.services.chat_service import WAITING_FOR_ADMIN_REPLY
 
 
 class ScriptedLLM:
@@ -63,6 +64,10 @@ def chat(api, db, email: str, message: str, thread_id: str | None = None):
     if thread_id:
         body["thread_id"] = thread_id
     return api.post("/chat", json=body, headers=auth(db, email))
+
+
+def thread_of(db, request_id: int) -> str:
+    return db.get(ReturnRequest, request_id).thread_id
 
 
 # --- customers ---------------------------------------------------------------------
@@ -187,6 +192,44 @@ def test_deciding_twice_is_a_conflict(api, db, llm):
 
     assert second.status_code == 409
     assert db.get(ReturnRequest, request_id).status == "rejected"
+
+
+def test_message_while_waiting_for_admin_does_not_run_the_graph(api, db, llm, monkeypatch):
+    thread_id = thread_of(db, start_large_return(api, db, llm))
+    monkeypatch.setattr(llm, "extract_intent", lambda messages: pytest.fail("graph ran"))
+
+    body = chat(api, db, "liisa@example.fi", "Any news?", thread_id).json()
+
+    assert body["reply"] == WAITING_FOR_ADMIN_REPLY
+    assert body["waiting_for"] == "admin_approval"
+
+
+def test_decision_still_reaches_the_customer_after_a_message_while_waiting(api, db, llm):
+    request_id = start_large_return(api, db, llm)
+    chat(api, db, "liisa@example.fi", "Any news?", thread_of(db, request_id))
+
+    decision = api.post(
+        f"/admin/returns/{request_id}/decision",
+        json={"approved": True},
+        headers=auth(db, ADMIN_EMAIL),
+    )
+
+    assert decision.json()["customer_reply"] == "reply"  # the graph resumed
+    assert db.get(ReturnRequest, request_id).status == "awaiting_return"
+
+
+def test_stream_while_waiting_for_admin_sends_only_the_status(api, db, llm):
+    thread_id = thread_of(db, start_large_return(api, db, llm))
+
+    response = api.post(
+        "/chat/stream",
+        json={"message": "Any news?", "thread_id": thread_id},
+        headers=auth(db, "liisa@example.fi"),
+    )
+
+    events = read_events(response)
+    assert [name for name, _ in events] == ["thread", "done"]
+    assert events[-1][1]["reply"] == WAITING_FOR_ADMIN_REPLY
 
 
 def read_events(response) -> list[tuple[str, dict]]:

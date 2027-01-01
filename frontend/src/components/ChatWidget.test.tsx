@@ -213,4 +213,27 @@ describe("ChatWidget", () => {
     expect(store.getState().chat.threadId).toBeNull();
     expect(localStorage.getItem("chat_thread_id")).toBeNull();
   });
+
+  it("locks the input while our team reviews a return", async () => {
+    localStorage.setItem("chat_thread_id", "t1");
+    server.use(
+      http.get(`${API}/chat/t1/messages`, () =>
+        HttpResponse.json({
+          thread_id: "t1",
+          messages: [
+            { role: "user", content: "Return FI-10236" },
+            { role: "assistant", content: "Sent for review." },
+          ],
+          waiting_for: "admin_approval",
+          question: { type: "admin_approval", order_id: "FI-10236" },
+        }),
+      ),
+    );
+    renderWithProviders(<ChatWidget />, { token: "test-token" });
+
+    expect(
+      await screen.findByText(/reviewing this return/),
+    ).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/waiting for our team/i)).toBeDisabled();
+  });
 });
