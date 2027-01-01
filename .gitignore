@@ -15,3 +15,4 @@ frontend/.env
 .idea/
 .coverage
 htmlcov/
+*.tsbuildinfo

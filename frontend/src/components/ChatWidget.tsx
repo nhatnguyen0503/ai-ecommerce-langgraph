@@ -63,6 +63,18 @@ export default function ChatWidget() {
 
   // After a reload we only know the thread id: read its messages once.
   const needsHistory = threadId !== null && messages.length === 0 && !sending;
+  // While our team reviews a return, check the thread now and then for the decision.
+  const waitingForAdmin = waitingFor === "admin_approval";
+  const { currentData: polled } = useGetChatHistoryQuery(threadId ?? "", {
+    skip: !threadId || !waitingForAdmin,
+    pollingInterval: 15_000,
+  });
+
+  useEffect(() => {
+    if (polled && polled.waiting_for !== "admin_approval") {
+      dispatch(historyLoaded(polled)); // shows the decision and unlocks the input
+    }
+  }, [polled, dispatch]);
   const {
     currentData: history,
     error: historyError,
@@ -165,7 +177,8 @@ export default function ChatWidget() {
     <div className="card chat-card">
       {waitingFor === "admin_approval" && (
         <div className="status-banner">
-          Our team is reviewing this return request.
+          Our team is reviewing this return request. Start a new conversation to
+          ask about something else.
         </div>
       )}
       <div className="chat-messages">
@@ -221,10 +234,17 @@ export default function ChatWidget() {
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Ask about an order or request a return..."
-          disabled={sending || mustAnswer}
+          placeholder={
+            waitingForAdmin
+              ? "Waiting for our team's decision…"
+              : "Ask about an order or request a return..."
+          }
+          disabled={sending || mustAnswer || waitingForAdmin}
         />
-        <button type="submit" disabled={sending || mustAnswer || !input.trim()}>
+        <button
+          type="submit"
+          disabled={sending || mustAnswer || waitingForAdmin || !input.trim()}
+        >
           {sending ? "Sending..." : "Send"}
         </button>
       </form>

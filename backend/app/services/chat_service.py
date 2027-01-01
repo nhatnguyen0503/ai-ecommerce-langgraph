@@ -25,6 +25,12 @@ WaitingFor = Literal["customer_confirmation", "admin_approval"]
 # Only the customer-facing reply is streamed; extract_intent's JSON never reaches the browser.
 REPLY_NODES = {"respond", "acknowledge"}
 
+# Sent instead of running the graph while a return waits for an admin.
+WAITING_FOR_ADMIN_REPLY = (
+    "Your return request is still being reviewed by our team. "
+    "You will see the decision here as soon as it is made."
+)
+
 
 class ThreadNotFoundError(Exception):
     """No such thread for this customer (someone else's thread looks the same: 404)."""
@@ -57,6 +63,8 @@ class ChatService:
     def send(self, user: User, message: str, thread_id: str | None) -> ChatTurn:
         """A customer message. Without a thread id the server starts a new thread."""
         thread = self._own_thread(user, thread_id) if thread_id else self._new_thread(user)
+        if (waiting := self._still_with_admin(thread.id)) is not None:
+            return waiting
         return self._run({"messages": [HumanMessage(message)]}, thread.id, viewer=user)
 
     def confirm(self, user: User, thread_id: str, confirmed: bool) -> ChatTurn:
@@ -73,6 +81,9 @@ class ChatService:
         """Like send(), but yields events while the graph runs: thread, status, token, done."""
         thread = self._own_thread(user, thread_id) if thread_id else self._new_thread(user)
         yield "thread", {"thread_id": thread.id}
+        if (waiting := self._still_with_admin(thread.id)) is not None:
+            yield "done", asdict(waiting)
+            return
 
         before = self._message_count(thread.id)
         graph_input: AgentState = {"messages": [HumanMessage(message)]}
@@ -164,6 +175,23 @@ class ChatService:
             return None
         question: dict[str, Any] = snap.interrupts[0].value
         return question
+
+    def _still_with_admin(self, thread_id: str) -> ChatTurn | None:
+        """A fixed status while the thread waits for an admin; None if it does not.
+
+        Running the graph here would start a new turn and drop the pending approval,
+        so the admin's decision would never reach the customer.
+        """
+        question = self._pending_question(thread_id)
+        if question is None or question.get("type") != "admin_approval":
+            return None
+        logger.info("message while waiting for admin: thread=%s", thread_id)
+        return ChatTurn(
+            thread_id=thread_id,
+            reply=WAITING_FOR_ADMIN_REPLY,
+            waiting_for="admin_approval",
+            question=question,
+        )
 
     def _context(self, thread_id: str, viewer: User) -> GraphContext:
         return GraphContext(
