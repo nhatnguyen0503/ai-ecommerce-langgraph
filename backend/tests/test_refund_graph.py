@@ -129,7 +129,7 @@ def test_status_question_skips_the_return_check(db, owner):
 
     snap = graph.get_state(config)
     assert snap.next == ()
-    assert "eligibility" not in snap.values  # lookup_order -> respond, no 14-day check
+    assert snap.values.get("eligibility") is None
     assert "in_transit" in llm.facts[0]
     assert "50.00 EUR" in llm.facts[0]  # amounts keep 2 decimals
 
@@ -185,6 +185,37 @@ def test_small_refund_is_auto_approved(db, owner):
     request = db.get(ReturnRequest, snap.values["return_request_id"])
     assert request.status == "awaiting_return"
     assert snap.values["return_tracking_code"].startswith("JJFIRET")
+
+
+def test_a_new_turn_forgets_the_last_turns_results(db, owner):
+    add_order(db, owner, "FI-30001", total=29.9, delivered_days_ago=1)
+    add_order(db, owner, "FI-30002", total=50.0, delivered_days_ago=None)  # in transit
+    saver = InMemorySaver()  # same saver + same thread id = the same chat
+    llm = FakeSupportLLM(Intent(order_id="FI-30001", kind="return"))
+    run(db, owner, llm, "I want to return FI-30001", saver=saver)
+
+    llm.intent = Intent(order_id="FI-30002", kind="order_status")
+    graph, config = run(db, owner, llm, "Where is FI-30002?", saver=saver)
+
+    facts = llm.facts[-1]
+    assert "JJFIRET" not in facts
+    assert "outcome=" not in facts
+    assert "eligibility=" not in facts
+    assert graph.get_state(config).values.get("return_tracking_code") is None
+
+
+def test_the_order_is_remembered_when_the_next_message_names_none(db, owner):
+    add_order(db, owner, "FI-30001", total=29.9, delivered_days_ago=1)
+    saver = InMemorySaver()
+    llm = FakeSupportLLM(Intent(order_id="FI-30001", kind="order_status"))
+    run(db, owner, llm, "Where is FI-30001?", saver=saver)
+
+    llm.intent = Intent(order_id=None, kind="return")  # "Can I return it?"
+    graph, config = run(db, owner, llm, "Can I return it?", saver=saver)
+
+    values = graph.get_state(config).values
+    assert values["order_id"] == "FI-30001"
+    assert values["eligibility"]["eligible"] is True  # the remembered order was checked
 
 
 def test_asking_to_return_the_same_order_again_opens_no_second_request(db, owner):
@@ -285,7 +316,7 @@ def test_admin_rejection_resumes_and_replies(db, owner, admin_user):
     assert len(llm.facts) == 2  # acknowledge before the pause + respond after.
     assert return_requests(db) == 1  # no duplicate row on resume
     assert db.get(ReturnRequest, request_id).status == "rejected"
-    assert "return_tracking_code" not in result  # no label for a rejected return
+    assert result.get("return_tracking_code") is None
 
 
 def test_resume_works_with_a_new_graph_on_the_same_checkpointer(db, owner, admin_user):
@@ -316,7 +347,7 @@ def test_product_question_does_not_look_up_any_order(db, owner):
 
     snap = graph.get_state(config)
     assert snap.next == ()
-    assert "order" not in snap.values  # lookup_order never ran
+    assert snap.values.get("order") is None
     assert "Product questions" in llm.facts[0]
     assert "order code" not in llm.facts[0]  # must not ask for an order code
 
@@ -328,7 +359,7 @@ def test_unclear_message_asks_what_the_customer_needs(db, owner):
 
     snap = graph.get_state(config)
     assert snap.next == ()
-    assert "order" not in snap.values  # nothing to look up
+    assert snap.values.get("order") is None
     assert "unclear" in llm.facts[0]
 
 
@@ -416,7 +447,7 @@ def test_delivered_order_is_not_asked_to_cancel(db, owner):
 
     snap = graph.get_state(config)
     assert snap.next == ()  # no confirmation question
-    assert "cancel_confirmed" not in snap.values
+    assert snap.values.get("cancel_confirmed") is None
     assert "offer a return" in llm.facts[0]
 
 

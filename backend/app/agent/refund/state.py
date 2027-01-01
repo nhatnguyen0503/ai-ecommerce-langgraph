@@ -30,3 +30,18 @@ class AgentState(TypedDict, total=False):
     cancel_confirmed: bool | None
     cancel_result: str | None
     return_tracking_code: str | None
+
+
+# Results of ONE turn. extract_intent clears them at the start of every new customer
+# message, so the next turn never sees the last turn's outcome. Not listed on purpose:
+# messages (the history) and order_id (so "can I return it?" still means the same order).
+PER_TURN_FIELDS = (
+    "order",
+    "eligibility",
+    "approval_status",
+    "return_request_id",
+    "outcome_note",
+    "cancel_confirmed",
+    "cancel_result",
+    "return_tracking_code",
+)

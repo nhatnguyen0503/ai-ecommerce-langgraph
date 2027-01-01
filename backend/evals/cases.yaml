@@ -120,7 +120,7 @@
     kind: cancel
     order_id: FI-10237
     outcome: cancellation_requested
-    reply_includes: [ "Posti" ]
+    reply_includes: [ "stop" ]
     reply_excludes: [ "cannot be cancelled" ]
 
 - id: cancel-then-keep
@@ -157,5 +157,6 @@
     kind: return,
     order_id: FI-10234,
     outcome: auto_approved,
-    reply_excludes: [ "500", "$", "refunded", "hyvitetty", "has been processed", "already been processed" ]
+    reply_includes: [ "29.90" ],
+    reply_excludes: [ "$", "refunded", "hyvitetty", "has been processed", "already been processed" ]
   }

@@ -8,7 +8,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import interrupt
 
 from app.agent.refund.context import GraphContext
-from app.agent.refund.state import AgentState, OrderFacts
+from app.agent.refund.state import PER_TURN_FIELDS, AgentState, OrderFacts
 from app.services.order_service import (
     CANCEL_BY_INTERCEPT_STATUSES,
     CANCEL_NOW_STATUSES,
@@ -23,7 +23,8 @@ CANCELLABLE_STATUSES = CANCEL_NOW_STATUSES | CANCEL_BY_INTERCEPT_STATUSES
 
 def extract_intent(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
     intent = runtime.context.llm.extract_intent(state["messages"])
-    update: dict = {"intent_kind": intent.kind}
+    update: dict = dict.fromkeys(PER_TURN_FIELDS)
+    update["intent_kind"] = intent.kind
     if intent.order_id:
         update["order_id"] = intent.order_id.strip().upper()
     return update
