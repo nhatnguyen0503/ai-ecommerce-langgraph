@@ -1,5 +1,5 @@
 import { configureStore } from "@reduxjs/toolkit";
-import chatReducer from "./features/chat/chatSlice";
+import chatReducer, { saveThreadId } from "./features/chat/chatSlice";
 import authReducer, { saveToken } from "./features/auth/authSlice";
 import { backendApi } from "./services/backendApi";
 
@@ -21,6 +21,15 @@ export function makeStore() {
     if (token !== lastToken) {
       lastToken = token;
       saveToken(token);
+    }
+  });
+  // Persist the thread ID whenever it changes (side effect lives outside the reducer).
+  let lastThreadId = store.getState().chat.threadId;
+  store.subscribe(() => {
+    const threadId = store.getState().chat.threadId;
+    if (threadId !== lastThreadId) {
+      lastThreadId = threadId;
+      saveThreadId(threadId);
     }
   });
 

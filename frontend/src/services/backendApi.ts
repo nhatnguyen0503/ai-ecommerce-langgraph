@@ -15,6 +15,7 @@ import type {
   ChatTurn,
   ReturnRequest,
   ReturnDecision,
+  ChatHistory,
 } from "../types/api";
 
 const enc = encodeURIComponent;
@@ -83,6 +84,10 @@ export const backendApi = createApi({
         body: { confirmed },
       }),
     }),
+    getChatHistory: build.query<ChatHistory, string>({
+      query: (threadId) => `/chat/${enc(threadId)}/messages`,
+      keepUnusedDataFor: 0, // always read the latest state of the thread
+    }),
     // --- admin ---
     listReturns: build.query<ReturnRequest[], void>({
       query: () => "/admin/returns",
@@ -111,4 +116,5 @@ export const {
   useConfirmChatMutation,
   useListReturnsQuery,
   useDecideReturnMutation,
+  useGetChatHistoryQuery,
 } = backendApi;

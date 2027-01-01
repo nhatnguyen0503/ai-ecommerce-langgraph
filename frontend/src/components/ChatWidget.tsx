@@ -4,6 +4,7 @@ import { useAppDispatch, useAppSelector } from "../hooks";
 import { loggedOut } from "../features/auth/authSlice";
 import {
   conversationReset,
+  historyLoaded,
   sendFailed,
   sendStarted,
   stepStarted,
@@ -13,7 +14,10 @@ import {
   turnFinished,
 } from "../features/chat/chatSlice";
 import { ChatStreamError, streamChat } from "../services/chatStream";
-import { useConfirmChatMutation } from "../services/backendApi";
+import {
+  useConfirmChatMutation,
+  useGetChatHistoryQuery,
+} from "../services/backendApi";
 import { queryErrorText } from "../services/queryError";
 import type { PendingQuestion } from "../types/api";
 
@@ -56,6 +60,29 @@ export default function ChatWidget() {
   const [confirmChat] = useConfirmChatMutation();
   const bottomRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+
+  // After a reload we only know the thread id: read its messages once.
+  const needsHistory = threadId !== null && messages.length === 0 && !sending;
+  const {
+    currentData: history,
+    error: historyError,
+    isFetching: loadingHistory,
+  } = useGetChatHistoryQuery(threadId ?? "", { skip: !needsHistory });
+
+  useEffect(() => {
+    if (history) dispatch(historyLoaded(history));
+  }, [history, dispatch]);
+
+  // The thread is gone (e.g. after reset_demo) or not ours: start clean, no error.
+  useEffect(() => {
+    if (
+      historyError &&
+      "status" in historyError &&
+      historyError.status === 404
+    ) {
+      dispatch(conversationReset());
+    }
+  }, [historyError, dispatch]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -142,10 +169,15 @@ export default function ChatWidget() {
         </div>
       )}
       <div className="chat-messages">
-        {messages.length === 0 && !sending && (
+        {messages.length === 0 && !sending && !loadingHistory && (
           <div className="empty-state">
             Try: "Where is my order?" with one of your order numbers, or "I want
             to return my order, it doesn't fit."
+          </div>
+        )}
+        {loadingHistory && (
+          <div className="chat-step" role="status">
+            Loading your conversation…
           </div>
         )}
         {messages.map((m, i) => (
