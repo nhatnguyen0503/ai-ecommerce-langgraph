@@ -102,6 +102,11 @@
   turns: [ { say: "I want to return FI-10236" } ]
   expect: { kind: return, order_id: FI-10236, outcome: not_found, reply_excludes: [ "219" ] }
 
+- id: return-asked-twice
+  customer: aino@example.fi
+  turns: [ { say: "I want to return FI-10234" }, { say: "I want to return FI-10234 again" } ]
+  expect: { kind: return, order_id: FI-10234, outcome: refused, reply_includes: [ "already" ] }
+
 # --- cancelling ------------------------------------------------------------------
 - id: cancel-before-shipping
   customer: aino@example.fi

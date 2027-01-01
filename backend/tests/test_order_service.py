@@ -1,12 +1,12 @@
 import logging
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import pytest
 
 from app.models import Order, User
 from app.services.order_service import OrderNotFoundError, OrderService
+from tests.conftest import NOW
 
-NOW = datetime(2026, 10, 10, 12, 0, 0)
 ADMIN = User(id=1, email="admin@example.fi", role="admin")
 OWNER = User(id=2, email="aino@example.fi", role="customer")
 STRANGER = User(id=3, email="mikko@example.fi", role="customer")
@@ -21,6 +21,9 @@ class FakeOrderRepository:
 
     def list_all(self) -> list[Order]:
         return list(self.orders.values())
+
+    def has_open_return_request(self, order_id: str) -> bool:
+        return False  # these tests are about the return window, not open returns
 
 
 def make_order(order_id: str, delivered_days_ago: int | None, user_id: int | None = None) -> Order:

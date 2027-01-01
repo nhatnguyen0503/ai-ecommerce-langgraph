@@ -187,6 +187,17 @@ def test_small_refund_is_auto_approved(db, owner):
     assert snap.values["return_tracking_code"].startswith("JJFIRET")
 
 
+def test_asking_to_return_the_same_order_again_opens_no_second_request(db, owner):
+    add_order(db, owner, "FI-30001", total=29.9, delivered_days_ago=1)
+    llm = FakeSupportLLM(Intent(order_id="FI-30001", kind="return"))
+
+    run(db, owner, llm, "I want to return FI-30001", thread_id="chat-1")
+    run(db, owner, llm, "I want to return FI-30001", thread_id="chat-2")
+
+    assert return_requests(db) == 1
+    assert "already open" in llm.facts[-1]
+
+
 def test_llm_never_sees_the_customers_name_or_email(db, owner):
     add_order(db, owner, "FI-30001", total=50.0, delivered_days_ago=1)
     llm = FakeSupportLLM(Intent(order_id="FI-30001", kind="return"))

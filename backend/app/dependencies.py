@@ -101,6 +101,9 @@ AdminUser = Annotated[User, Depends(require_admin)]
 
 # 5 login attempts per minute per (client IP, email).
 login_limiter = RateLimiter(max_attempts=5, window_seconds=60)
+# Per email, whatever the client IP: X-Forwarded-For can be forged, so the
+# IP-based limit alone does not stop guessing one account's password.
+login_email_limiter = RateLimiter(max_attempts=10, window_seconds=15 * 60)
 
 
 def limit_login_attempts(
@@ -108,8 +111,8 @@ def limit_login_attempts(
     form: Annotated[OAuth2PasswordRequestForm, Depends()],
 ) -> None:
     client_ip = request.client.host if request.client else "unknown"
-    key = f"{client_ip}:{form.username.strip().lower()}"
-    retry_after = login_limiter.hit(key)
+    email = form.username.strip().lower()
+    retry_after = login_limiter.hit(f"{client_ip}:{email}") or login_email_limiter.hit(email)
     if retry_after is not None:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,

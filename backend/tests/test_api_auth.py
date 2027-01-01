@@ -1,7 +1,7 @@
 import pytest
 from fastapi import HTTPException
 
-from app.dependencies import require_admin
+from app.dependencies import login_email_limiter, login_limiter, require_admin
 from app.models import User
 from app.security import create_access_token, decode_access_token, hash_password
 
@@ -142,3 +142,13 @@ def test_very_long_password_is_rejected_without_hashing(client, user, monkeypatc
     monkeypatch.setattr(auth_service, "verify_password", fail_if_called)
     response = _login(client, "aino@example.fi", "x" * 10_000)
     assert response.status_code == 401
+
+
+def test_login_is_limited_per_email_whatever_the_ip(client, user, monkeypatch):
+    # A forged X-Forwarded-For gives a new "IP" each time; only the email limit stops it.
+    monkeypatch.setattr(login_limiter, "max_attempts", 100)
+    monkeypatch.setattr(login_email_limiter, "max_attempts", 3)
+    for _ in range(3):
+        assert _login(client, "aino@example.fi", "wrong").status_code == 401
+
+    assert _login(client, "aino@example.fi", "wrong").status_code == 429
