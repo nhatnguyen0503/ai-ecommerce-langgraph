@@ -1,3 +1,6 @@
+from collections.abc import Sequence
+
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import ChatThread
@@ -15,3 +18,12 @@ class ChatRepository:
 
     def commit(self) -> None:
         self.session.commit()
+
+    def list_threads(self, user_id: int, limit: int = 20) -> Sequence[ChatThread]:
+        stmt = (
+            select(ChatThread)
+            .where(ChatThread.user_id == user_id)
+            .order_by(ChatThread.created_at.desc())
+            .limit(limit)
+        )
+        return self.session.scalars(stmt).all()

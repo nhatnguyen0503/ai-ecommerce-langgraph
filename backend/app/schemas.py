@@ -89,3 +89,22 @@ class DecisionOut(BaseModel):
     request_id: int
     status: str
     customer_reply: str | None
+
+
+class ThreadOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    created_at: datetime
+
+
+class MessageOut(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+
+
+class HistoryOut(BaseModel):
+    thread_id: str
+    messages: list[MessageOut]
+    waiting_for: Literal["customer_confirmation", "admin_approval"] | None
+    question: dict[str, Any] | None
