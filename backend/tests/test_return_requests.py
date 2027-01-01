@@ -9,6 +9,7 @@ from app.services.order_service import (
     OrderService,
     ReturnRequestNotPendingError,
 )
+from tests.conftest import NOW
 
 
 def service(db) -> OrderService:
@@ -80,3 +81,23 @@ def test_auto_approved_request_cannot_be_decided(db, owner, admin_user, approved
 def test_unknown_request_id_is_rejected(db, admin_user):
     with pytest.raises(ReturnRequestNotPendingError):
         service(db).decide_return_request(9999, admin_user, True)
+
+
+# --- one open return per order -------------------------------------------------------
+def test_order_with_an_open_return_is_not_eligible_again(db, owner):
+    open_request(db, owner, status="auto_approved")
+
+    result = service(db).get_return_eligibility("FI-10234", viewer=owner, now=NOW)
+
+    assert result["eligible"] is False
+    assert "already open" in result["reason"]
+
+
+def test_a_rejected_return_can_be_requested_again(db, owner):
+    request = open_request(db, owner, status="pending")
+    request.status = "rejected"
+    db.commit()
+
+    result = service(db).get_return_eligibility("FI-10234", viewer=owner, now=NOW)
+
+    assert result["eligible"] is True

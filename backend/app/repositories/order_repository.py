@@ -8,6 +8,9 @@ from sqlalchemy.orm import Session
 
 from app.models import Order, OrderEvent, Refund, ReturnRequest
 
+# A return in one of these statuses is still open: no second request for the same order.
+OPEN_RETURN_STATUSES = ("pending", "auto_approved", "approved", "awaiting_return")
+
 
 class OrderRepository:
     def __init__(self, session: Session):
@@ -34,6 +37,17 @@ class OrderRepository:
 
     def get_return_request(self, request_id: int) -> ReturnRequest | None:
         return self.session.get(ReturnRequest, request_id)
+
+    def has_open_return_request(self, order_id: str) -> bool:
+        stmt = (
+            select(ReturnRequest.id)
+            .where(
+                ReturnRequest.order_id == order_id,
+                ReturnRequest.status.in_(OPEN_RETURN_STATUSES),
+            )
+            .limit(1)
+        )
+        return self.session.scalars(stmt).first() is not None
 
     def decide_if_pending(
         self, request_id: int, status: str, admin_id: int, decided_at: datetime

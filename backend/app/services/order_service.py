@@ -116,6 +116,13 @@ class OrderService:
         self, order_id: str, now: datetime | None = None, viewer: User | None = None
     ) -> dict:
         order = self.get_order_for(order_id, viewer) if viewer else self.get_order(order_id)
+        if self.repo.has_open_return_request(order.id):
+            # One open return per order: asking again must not create a second label.
+            return {
+                "eligible": False,
+                "days_since_delivery": None,
+                "reason": "A return is already open for this order.",
+            }
         result = check_return_eligibility(
             {
                 "id": order.id,

@@ -15,7 +15,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.database import Base, get_db
-from app.dependencies import chat_limiter, login_limiter
+from app.dependencies import chat_limiter, login_email_limiter, login_limiter
 from app.main import app
 from app.models import Order, User
 from app.security import create_access_token
@@ -110,5 +110,6 @@ def other_headers(other_customer) -> dict[str, str]:
 @pytest.fixture(autouse=True)
 def _reset_limiters():
     login_limiter.reset()
+    login_email_limiter.reset()
     chat_limiter.reset()
     yield
