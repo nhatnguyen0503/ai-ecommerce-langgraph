@@ -8,10 +8,12 @@ from datetime import timedelta
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.store.memory import InMemoryStore
 from langgraph.types import Command
 
 from app.agent.refund.context import GraphContext, Intent
 from app.agent.refund.graph import build_graph
+from app.agent.refund.nodes import memory_namespace
 from app.clock import utc_now_naive
 from app.models import Order, Refund, ReturnRequest
 from app.repositories.order_repository import OrderRepository
@@ -76,9 +78,17 @@ def make_context(db, viewer, llm, thread_id: str = "t-1") -> GraphContext:
     )
 
 
-def run(db, viewer, llm: FakeSupportLLM, text: str = "hi", thread_id: str = "t-1", saver=None):
+def run(
+    db,
+    viewer,
+    llm: FakeSupportLLM,
+    text: str = "hi",
+    thread_id: str = "t-1",
+    saver=None,
+    store=None,
+):  # noqa: E501
     """Run one customer turn. Returns (graph, config) so a test can inspect the saved state."""
-    graph = build_graph(saver or InMemorySaver())
+    graph = build_graph(saver or InMemorySaver(), store)
     config = {"configurable": {"thread_id": thread_id}}
     ctx = make_context(db, viewer, llm, thread_id)
     graph.invoke({"messages": [HumanMessage(text)]}, config, context=ctx)
@@ -458,3 +468,55 @@ def test_already_cancelled_order_is_not_asked_again(db, owner):
 
     assert graph.get_state(config).next == ()
     assert "already cancelled" in llm.facts[0]
+
+
+# --- long-term memory ----------------------------------------------------------------
+
+
+def save_finnish(db, customer, store) -> FakeSupportLLM:
+    llm = FakeSupportLLM(Intent(kind="other", preferred_language="Finnish"))
+    run(db, customer, llm, "Please always answer me in Finnish", thread_id="t-1", store=store)
+    return llm
+
+
+def test_reply_language_is_remembered_in_a_new_thread(db, owner):
+    store = InMemoryStore()
+    llm = save_finnish(db, owner, store)
+    assert "saved for all future chats" in llm.facts[-1]
+
+    llm.intent = Intent(order_id="FI-10234", kind="order_status")
+    run(db, owner, llm, "Where is FI-10234?", thread_id="t-2", store=store)
+
+    assert "reply in Finnish" in llm.facts[-1]
+
+
+def test_another_customer_does_not_get_the_language(db, owner, other_customer):
+    store = InMemoryStore()
+    save_finnish(db, owner, store)
+
+    llm = FakeSupportLLM(Intent(kind="other"))
+    run(db, other_customer, llm, "hi", thread_id="t-9", store=store)
+
+    assert "Finnish" not in llm.facts[-1]
+
+
+def test_forget_removes_the_language(db, owner):
+    store = InMemoryStore()
+    llm = save_finnish(db, owner, store)
+
+    llm.intent = Intent(kind="other", forget_preferences=True)
+    run(db, owner, llm, "Forget my preferences", thread_id="t-2", store=store)
+    llm.intent = Intent(kind="other")
+    run(db, owner, llm, "hi", thread_id="t-3", store=store)
+
+    assert "Finnish" not in llm.facts[-1]
+    assert store.get(memory_namespace(owner.id), "preferences") is None
+
+
+def test_graph_without_a_store_still_replies(db, owner):
+    llm = FakeSupportLLM(Intent(kind="other", preferred_language="Finnish"))
+
+    run(db, owner, llm, "Please always answer me in Finnish")  # no store
+
+    assert llm.facts  # respond ran
+    assert "Finnish" not in llm.facts[-1]

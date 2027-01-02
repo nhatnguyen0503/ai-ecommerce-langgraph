@@ -7,7 +7,7 @@ from langchain_core.messages import AIMessage
 from langgraph.runtime import Runtime
 from langgraph.types import interrupt
 
-from app.agent.refund.context import GraphContext
+from app.agent.refund.context import REPLY_LANGUAGES, GraphContext, Intent
 from app.agent.refund.state import PER_TURN_FIELDS, AgentState, OrderFacts
 from app.services.order_service import (
     CANCEL_BY_INTERCEPT_STATUSES,
@@ -19,6 +19,42 @@ from app.services.order_service import (
 logger = logging.getLogger(__name__)
 
 CANCELLABLE_STATUSES = CANCEL_NOW_STATUSES | CANCEL_BY_INTERCEPT_STATUSES
+PREFERENCES_KEY = "preferences"
+
+
+def memory_namespace(user_id: int) -> tuple[str, ...]:
+    """Where one customer's memory lives. The id comes from the JWT, never from the LLM."""
+    return ("users", str(user_id))
+
+
+def _remember(intent: Intent, runtime: Runtime[GraphContext]) -> str | None:
+    """Save or forget the reply language. Returns what changed, if anything."""
+    store = runtime.store
+    if store is None:  # a graph built without a store (e.g. some tests)
+        return None
+    user_id = runtime.context.viewer.id
+    if intent.forget_preferences:
+        store.delete(memory_namespace(user_id), PREFERENCES_KEY)
+        logger.info("preferences forgotten: user_id=%s", user_id)
+        return "forgotten"
+    if intent.preferred_language:
+        store.put(
+            memory_namespace(user_id), PREFERENCES_KEY, {"language": intent.preferred_language}
+        )
+        logger.info("preferences saved: user_id=%s", user_id)
+        return "saved"
+    return None
+
+
+def _remembered_facts(runtime: Runtime[GraphContext]) -> list[str]:
+    store = runtime.store
+    if store is None:
+        return []
+    item = store.get(memory_namespace(runtime.context.viewer.id), PREFERENCES_KEY)
+    language = item.value.get("language") if item else None
+    if language not in REPLY_LANGUAGES:  # only known values reach the prompt
+        return []
+    return [f"The customer asked for replies in {language}: reply in {language}."]
 
 
 def extract_intent(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
@@ -27,6 +63,7 @@ def extract_intent(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
     update["intent_kind"] = intent.kind
     if intent.order_id:
         update["order_id"] = intent.order_id.strip().upper()
+    update["memory_update"] = _remember(intent, runtime)
     return update
 
 
@@ -215,7 +252,8 @@ def respond(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
     if kind == "product_question":
         facts.append("Product questions are not supported yet: offer help with orders instead.")
     elif kind == "other" and not state.get("order_id"):
-        facts.append("The request is unclear: ask how you can help with an order.")
+        if not state.get("memory_update"):
+            facts.append("The request is unclear: ask how you can help with an order.")
     elif not state.get("order_id"):
         facts.append("No order id yet: ask for the order code, e.g. FI-10234.")
     elif not state.get("order"):
@@ -259,5 +297,10 @@ def respond(state: AgentState, runtime: Runtime[GraphContext]) -> dict:
             f"Return code {state['return_tracking_code']}: drop the parcel at any Posti point; "
             "the refund is paid when it arrives at the warehouse."
         )
+    if state.get("memory_update") == "saved":
+        facts.append("The reply language was saved for all future chats: confirm it briefly.")
+    elif state.get("memory_update") == "forgotten":
+        facts.append("The customer's saved preferences were deleted: confirm it briefly.")
+    facts.extend(_remembered_facts(runtime))
     reply = runtime.context.llm.write_reply(state["messages"], "\n".join(facts))
     return {"messages": [AIMessage(content=reply)]}

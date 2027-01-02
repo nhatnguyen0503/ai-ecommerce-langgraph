@@ -30,6 +30,7 @@ class AgentState(TypedDict, total=False):
     cancel_confirmed: bool | None
     cancel_result: str | None
     return_tracking_code: str | None
+    memory_update: str | None
 
 
 # Results of ONE turn. extract_intent clears them at the start of every new customer
@@ -44,4 +45,5 @@ PER_TURN_FIELDS = (
     "cancel_confirmed",
     "cancel_result",
     "return_tracking_code",
+    "memory_update",
 )
