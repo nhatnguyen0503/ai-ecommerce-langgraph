@@ -5,7 +5,7 @@ from typing import TypedDict
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.agent.refund.checkpointer import open_checkpointer
+from app.agent.refund.checkpointer import open_persistence
 from app.agent.refund.graph import build_graph
 from app.agent.refund.llm import GroqSupportLLM
 from app.agent.refund.runtime import AgentRuntime
@@ -29,8 +29,9 @@ async def lifespan(app: FastAPI):
     logger.info("Starting app (env=%s)", settings.app_env)
     with SessionLocal() as db:
         seed(db)
-    with open_checkpointer() as saver:  # one connection for the app's lifetime
-        app.state.agent = AgentRuntime(graph=build_graph(saver), llm=GroqSupportLLM())
+    with open_persistence() as persistence:  # one pool for the app's lifetime
+        graph = build_graph(persistence.saver, persistence.store)
+        app.state.agent = AgentRuntime(graph=graph, llm=GroqSupportLLM())
         yield
     logger.info("Shutting down")
 

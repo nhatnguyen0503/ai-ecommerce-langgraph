@@ -18,6 +18,7 @@ from sqlalchemy import CursorResult, Executable, delete, inspect, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
+from app.agent.refund.nodes import memory_namespace
 from app.config import get_settings
 from app.database import SessionLocal
 from app.models import ChatThread, Order, OrderEvent, Refund, ReturnRequest, User
@@ -27,6 +28,8 @@ DEMO_ORDER_IDS = [o["id"] for o in SAMPLE_ORDERS]
 DEMO_EMAILS = sorted({ADMIN_EMAIL} | {o["customer_email"] for o in SAMPLE_ORDERS})
 # Created by LangGraph's PostgresSaver.setup(); not SQLAlchemy models.
 CHECKPOINT_TABLES = ("checkpoint_writes", "checkpoint_blobs", "checkpoints")
+# Created by LangGraph's PostgresStore.setup(): long-term memory, one namespace per user.
+STORE_TABLE = "store"
 
 
 def _rows(db: Session, statement: Executable, params: dict[str, Any] | None = None) -> int:
@@ -54,6 +57,12 @@ def reset_demo(db: Session, *, apply: bool) -> dict[str, int]:
                 db, text(f"delete from {table} where thread_id = any(:ids)"), {"ids": thread_ids}
             )
 
+    if STORE_TABLE in existing_tables and user_ids:
+        # The store saves a namespace as its parts joined with dots, e.g. "users.4".
+        prefixes = [".".join(memory_namespace(user_id)) for user_id in user_ids]
+        counts[STORE_TABLE] = _rows(
+            db, text("delete from store where prefix = any(:prefixes)"), {"prefixes": prefixes}
+        )
     # Children before parents, because of the foreign keys.
     counts["chat_threads"] = _rows(db, delete(ChatThread).where(ChatThread.user_id.in_(user_ids)))
     for model in (Refund, ReturnRequest, OrderEvent):

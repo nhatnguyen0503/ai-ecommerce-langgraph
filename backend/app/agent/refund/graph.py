@@ -3,6 +3,7 @@
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.store.base import BaseStore
 
 from app.agent.refund import nodes
 from app.agent.refund.context import GraphContext
@@ -13,6 +14,7 @@ RefundGraph = CompiledStateGraph[AgentState, GraphContext, AgentState, AgentStat
 
 def build_graph(
     checkpointer: BaseCheckpointSaver | None = None,
+    store: BaseStore | None = None,
 ) -> RefundGraph:
     graph = StateGraph(AgentState, context_schema=GraphContext)
 
@@ -40,4 +42,4 @@ def build_graph(
     graph.add_edge("apply_cancellation", "respond")
     graph.add_edge("finalize", "respond")
     graph.add_edge("respond", END)
-    return graph.compile(checkpointer=checkpointer)
+    return graph.compile(checkpointer=checkpointer, store=store)

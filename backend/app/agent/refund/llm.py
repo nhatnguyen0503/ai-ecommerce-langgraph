@@ -15,7 +15,10 @@ EXTRACT_PROMPT = (
     "- cancel: cancel an order that has not arrived yet\n"
     "- product_question: sizes, stock, product details\n"
     "- other: greetings, thanks, anything unclear\n"
-    "If unsure, use other."
+    "If unsure, use other.\n"
+    "preferred_language: set it ONLY when the customer explicitly asks to be answered in a "
+    "language from now on (e.g. 'please always reply in Finnish'). Otherwise null.\n"
+    "forget_preferences: true only when the customer asks to forget their preferences."
 )
 
 REPLY_PROMPT = (
